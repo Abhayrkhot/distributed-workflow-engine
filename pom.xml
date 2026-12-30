@@ -20,6 +20,8 @@
     <module>core</module>
     <module>worker</module>
     <module>engine</module>
+    <module>demo</module>
+    <module>bench</module>
   </modules>
 
   <properties>

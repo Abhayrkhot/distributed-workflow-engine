@@ -1,0 +1,121 @@
+name: workflow
+
+x-app-env: &app-env
+  DB_HOST: mysql
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  ENGINE_URL: http://engine:8080
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    environment:
+      MYSQL_DATABASE: workflow
+      MYSQL_USER: workflow
+      MYSQL_PASSWORD: workflow
+      MYSQL_ROOT_PASSWORD: workflow
+    # Full durability: every commit is flushed to the redo log and the binary log.
+    command:
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+      - --innodb-buffer-pool-size=4G
+      - --innodb-redo-log-capacity=8G
+      - --innodb-io-capacity=5000
+      - --binlog-expire-logs-seconds=3600
+      - --max-connections=300
+    volumes:
+      - mysql:/var/lib/mysql
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # TCP, because the setup phase of the image only listens on the socket.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uworkflow -pworkflow --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  kafka:
+    image: apache/kafka:4.2.2
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 24
+      # How fast a dead process is noticed. The default session timeout is 45 s.
+      KAFKA_GROUP_CONSUMER_MIN_SESSION_TIMEOUT_MS: 1000
+      KAFKA_GROUP_CONSUMER_SESSION_TIMEOUT_MS: 1000
+      KAFKA_GROUP_CONSUMER_MIN_HEARTBEAT_INTERVAL_MS: 100
+      KAFKA_GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: 250
+      KAFKA_HEAP_OPTS: -Xms1g -Xmx1g
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  engine:
+    build: {context: ., target: engine}
+    image: workflow-engine:local
+    environment:
+      <<: *app-env
+      JAVA_TOOL_OPTIONS: -Xms1g -Xmx2g
+    deploy: {replicas: 2}
+    depends_on:
+      mysql: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    healthcheck: &http-health
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q UP"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  inventory: &service
+    build: {context: ., target: demo}
+    image: workflow-demo:local
+    profiles: [demo]
+    environment: &service-env
+      <<: *app-env
+      SERVICES: inventory
+      FAILURE_RATE: ${FAILURE_RATE:-0}
+      JAVA_TOOL_OPTIONS: -Xmx512m
+    deploy: {replicas: 2}
+    depends_on:
+      engine: {condition: service_healthy}
+    healthcheck: *http-health
+
+  payment:
+    <<: *service
+    environment: {<<: *service-env, SERVICES: payment}
+
+  shipping:
+    <<: *service
+    environment: {<<: *service-env, SERVICES: shipping}
+
+  bench-worker:
+    build: {context: ., target: bench}
+    image: workflow-bench:local
+    profiles: [bench]
+    command: [worker, --work-ms, "${WORK_MS:-0}"]
+    environment:
+      <<: *app-env
+      JAVA_TOOL_OPTIONS: -Xmx1g
+    deploy: {replicas: 3}
+    depends_on:
+      kafka: {condition: service_healthy}
+
+  bench:
+    build: {context: ., target: bench}
+    image: workflow-bench:local
+    profiles: [tools]
+    environment:
+      <<: *app-env
+      JAVA_TOOL_OPTIONS: -Xmx3g
+
+volumes:
+  mysql:

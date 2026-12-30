@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: order-services
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:demo}?connectionTimeZone=UTC&connectTimeout=3000&socketTimeout=30000&${DB_PARAMS:allowPublicKeyRetrieval=true}
+    username: ${DB_USER:workflow}
+    password: ${DB_PASSWORD:workflow}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 5000
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+server:
+  port: ${PORT:8080}
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.probes.enabled: true
+  endpoint.health.group.liveness.include: livenessState,worker
+demo:
+  # Any of inventory, payment and shipping.
+  services: ${SERVICES:inventory,payment,shipping}
+  kafka: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  engine: ${ENGINE_URL:http://localhost:8080}
+  api-key: ${WORKFLOW_API_KEY:}
+  # Share of calls that fail, half of them after the change was committed.
+  failure-rate: ${FAILURE_RATE:0}

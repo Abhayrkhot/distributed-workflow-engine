@@ -1,0 +1,31 @@
+{
+  "run" : "bench-smoke-1798673397",
+  "expectedWorkflows" : 5000,
+  "statuses" : {
+    "COMPLETED" : 5000
+  },
+  "stillOpen" : 0,
+  "expectedTasks" : 25000,
+  "tasksSucceeded" : 25000,
+  "attemptsNotSucceeded" : 0,
+  "peakOpenWorkflows" : 5000,
+  "secondsWithAtLeast100kOpen" : 0,
+  "windowSeconds" : 8,
+  "tasksPerSecond" : 3125,
+  "slowestSecondInWindow" : 43,
+  "wholeRunTasksPerSecond" : 3125,
+  "taskPickupMs" : {
+    "p50" : 358,
+    "p95" : 5069,
+    "p99" : 7052,
+    "p999" : 7812,
+    "max" : 8312
+  },
+  "resultToDatabaseMs" : {
+    "p50" : 475,
+    "p95" : 1521,
+    "p99" : 1836,
+    "p999" : 3986,
+    "max" : 5452
+  }
+}

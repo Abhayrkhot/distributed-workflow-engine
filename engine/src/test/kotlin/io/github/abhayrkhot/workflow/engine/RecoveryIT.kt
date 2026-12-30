@@ -10,6 +10,7 @@ import io.github.abhayrkhot.workflow.core.Status
 import io.github.abhayrkhot.workflow.core.Topics
 import io.github.abhayrkhot.workflow.core.workflow
 import io.github.abhayrkhot.workflow.worker.TaskHandler
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -17,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.kafka.core.KafkaTemplate
@@ -94,7 +96,7 @@ class RecoveryIT : IntegrationTest() {
         worker(marker, *handlers)
         first.close()
         worker(marker, *handlers)
-        ids.forEach { awaitStatus(it, Status.COMPLETED) }
+        await().atMost(Duration.ofSeconds(30)).until { store.list(Status.COMPLETED, null, 2_000).count { it.name == definition.name } == ids.size }
         assertThat(executions).hasSize(3_000)
     }
 
