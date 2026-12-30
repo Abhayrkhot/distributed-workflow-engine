@@ -1,0 +1,64 @@
+spring:
+  application:
+    name: workflow-engine
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # rewriteBatchedStatements turns a batch into one round trip; throughput depends on it.
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:workflow}?rewriteBatchedStatements=true&cachePrepStmts=true&connectionTimeZone=UTC&characterEncoding=UTF-8&connectTimeout=3000&socketTimeout=30000&${DB_PARAMS:allowPublicKeyRetrieval=true}
+    username: ${DB_USER:workflow}
+    password: ${DB_PASSWORD:workflow}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:30}
+      connection-timeout: 5000
+      # Without gap locks, batches that touch neighbouring rows do not block each other.
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      compression-type: lz4
+      properties:
+        linger.ms: 2
+        delivery.timeout.ms: 30000
+        request.timeout.ms: 10000
+        max.block.ms: 5000
+    consumer:
+      group-id: workflow-engine
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 500
+      properties:
+        group.protocol: consumer
+    listener:
+      type: batch
+      ack-mode: batch
+      concurrency: ${RESULT_CONSUMERS:4}
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  max-http-request-header-size: 16KB
+
+management:
+  endpoints.web.exposure.include: health,prometheus,info
+  endpoint.health.probes.enabled: true
+  endpoint.health.group.readiness.include: readinessState,db
+  metrics.distribution.percentiles-histogram:
+    workflow.duration: true
+
+workflow:
+  api-key: ${WORKFLOW_API_KEY:}
+  dispatch-grace: 1s
+  sweep-interval: 50ms
+  sweep-batch-size: 500
+  # Task messages carry the context, so it has to stay below Kafka's 1 MB message limit.
+  max-context-bytes: 524288
+  topic-partitions: ${TOPIC_PARTITIONS:24}
+  topic-replicas: ${TOPIC_REPLICAS:1}
+  retention: ${WORKFLOW_RETENTION:30d}

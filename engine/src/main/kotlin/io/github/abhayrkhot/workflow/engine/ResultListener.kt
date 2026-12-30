@@ -1,0 +1,75 @@
+package io.github.abhayrkhot.workflow.engine
+
+import io.github.abhayrkhot.workflow.core.Event
+import io.github.abhayrkhot.workflow.core.Json
+import io.github.abhayrkhot.workflow.core.ResultMessage
+import io.github.abhayrkhot.workflow.core.Topics
+import io.micrometer.core.instrument.MeterRegistry
+import java.util.concurrent.TimeUnit
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.dao.NonTransientDataAccessException
+import org.springframework.dao.NonTransientDataAccessResourceException
+import org.springframework.kafka.annotation.KafkaListener
+import org.springframework.kafka.core.KafkaTemplate
+import org.springframework.kafka.listener.CommonErrorHandler
+import org.springframework.kafka.listener.DefaultErrorHandler
+import org.springframework.stereotype.Component
+import org.springframework.util.backoff.ExponentialBackOff
+
+/** Applies worker results in batches. Offsets are committed after the database, so a crash repeats a batch. */
+@Component
+class ResultListener(
+    private val engine: WorkflowEngine,
+    private val kafka: KafkaTemplate<String, ByteArray>,
+    private val meters: MeterRegistry,
+) {
+    private val log = LoggerFactory.getLogger(ResultListener::class.java)
+
+    @KafkaListener(id = "results", idIsGroup = false, topics = [Topics.RESULTS])
+    fun onResults(records: List<ConsumerRecord<String, ByteArray>>) {
+        val readable = records.mapNotNull { r -> parse(r)?.let { r to it } }
+        if (readable.isEmpty()) return
+        try {
+            engine.apply(readable.map { it.second })
+        } catch (e: Exception) {
+            if (!isPermanent(e)) throw e
+            // One result the database refuses must not stop the others.
+            for ((record, incoming) in readable) {
+                try {
+                    engine.apply(listOf(incoming))
+                } catch (e: Exception) {
+                    if (!isPermanent(e)) throw e
+                    deadLetter(record, e)
+                }
+            }
+        }
+    }
+
+    private fun parse(record: ConsumerRecord<String, ByteArray>): WorkflowEngine.Incoming? = try {
+        val message = Json.mapper.readValue(record.value(), ResultMessage::class.java)
+        WorkflowEngine.Incoming(message.workflowId, Event.Result(message), record.value().size)
+    } catch (e: Exception) {
+        deadLetter(record, e)
+        null
+    }
+
+    private fun deadLetter(record: ConsumerRecord<String, ByteArray>, cause: Exception) {
+        log.warn("result at {}-{}@{} goes to the dead-letter topic", record.topic(), record.partition(), record.offset(), cause)
+        kafka.send(Topics.RESULTS_DLQ, record.key(), record.value()).get(30, TimeUnit.SECONDS)
+        meters.counter("workflow.results.dead.lettered").increment()
+    }
+
+    private fun isPermanent(e: Exception) =
+        (e is NonTransientDataAccessException && e !is NonTransientDataAccessResourceException) || e is IllegalStateException
+}
+
+@Configuration
+class ListenerErrorHandling {
+    /** While the database is down there is nothing better to do than wait, so retries have no limit. */
+    @Bean
+    fun errorHandler(): CommonErrorHandler =
+        DefaultErrorHandler(ExponentialBackOff(200, 2.0).apply { maxInterval = 5_000 })
+}
