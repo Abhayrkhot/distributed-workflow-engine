@@ -1,0 +1,31 @@
+{
+  "run" : "bench-kill-worker-3",
+  "expectedWorkflows" : 4500,
+  "statuses" : {
+    "COMPLETED" : 4500
+  },
+  "stillOpen" : 0,
+  "expectedTasks" : 22500,
+  "tasksSucceeded" : 22500,
+  "attemptsNotSucceeded" : 0,
+  "peakOpenWorkflows" : 635,
+  "secondsWithAtLeast100kOpen" : 0,
+  "windowSeconds" : 17,
+  "tasksPerSecond" : 1323,
+  "slowestSecondInWindow" : 28,
+  "wholeRunTasksPerSecond" : 1323,
+  "taskPickupMs" : {
+    "p50" : 14,
+    "p95" : 93,
+    "p99" : 378,
+    "p999" : 1018,
+    "max" : 1079
+  },
+  "resultToDatabaseMs" : {
+    "p50" : 18,
+    "p95" : 107,
+    "p99" : 335,
+    "p999" : 473,
+    "max" : 565
+  }
+}

@@ -1,14 +1,14 @@
 {
   "started" : 6000,
   "failed" : 0,
-  "retriedRequests" : 9215,
-  "seconds" : "80.6",
-  "startsPerSecond" : "74",
+  "retriedRequests" : 2323,
+  "seconds" : "60.0",
+  "startsPerSecond" : "100",
   "startLatencyMs" : {
-    "p50" : 13309,
-    "p95" : 48657,
-    "p99" : 53024,
-    "p999" : 55303,
-    "max" : 55964
+    "p50" : 144,
+    "p95" : 14771,
+    "p99" : 15265,
+    "p999" : 16425,
+    "max" : 19200
   }
 }

@@ -1,0 +1,26 @@
+{
+  "run" : "bench-fresh-engine-3",
+  "stillOpen" : 0,
+  "tasksWaitingAtKill" : 19,
+  "waitingTasksRestartedAfterMs" : {
+    "p50" : 11,
+    "p95" : 22,
+    "p99" : 22,
+    "p999" : 22,
+    "max" : 22
+  },
+  "taskPickupAfterKillMs" : {
+    "p50" : 18,
+    "p95" : 26,
+    "p99" : 31,
+    "p999" : 1069,
+    "max" : 1080
+  },
+  "resultToDatabaseAfterKillMs" : {
+    "p50" : 25,
+    "p95" : 41,
+    "p99" : 902,
+    "p999" : 1099,
+    "max" : 1163
+  }
+}

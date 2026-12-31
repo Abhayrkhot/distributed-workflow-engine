@@ -1,0 +1,31 @@
+{
+  "run" : "bench-concurrency-130k",
+  "expectedWorkflows" : 234000,
+  "statuses" : {
+    "COMPLETED" : 234000
+  },
+  "stillOpen" : 0,
+  "expectedTasks" : 1170000,
+  "tasksSucceeded" : 1170000,
+  "attemptsNotSucceeded" : 0,
+  "peakOpenWorkflows" : 130996,
+  "secondsWithAtLeast100kOpen" : 127,
+  "windowSeconds" : 60,
+  "tasksPerSecond" : 6501,
+  "slowestSecondInWindow" : 5602,
+  "wholeRunTasksPerSecond" : 4163,
+  "taskPickupMs" : {
+    "p50" : 51,
+    "p95" : 100,
+    "p99" : 121,
+    "p999" : 179,
+    "max" : 246
+  },
+  "resultToDatabaseMs" : {
+    "p50" : 40,
+    "p95" : 78,
+    "p99" : 99,
+    "p999" : 174,
+    "max" : 249
+  }
+}

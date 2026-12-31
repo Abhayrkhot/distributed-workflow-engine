@@ -1,15 +1,14 @@
-NAME                         READY   STATUS        RESTARTS      AGE     IP            NODE                     NOMINATED NODE   READINESS GATES
-engine-5f5988c5b5-rvfp8      0/1     Terminating   1 (14s ago)   3m11s   10.244.0.5    workflow-control-plane   <none>           <none>
-engine-5f5988c5b5-rxm8s      1/1     Running       0             85s     10.244.0.23   workflow-control-plane   <none>           <none>
-engine-69b9f97578-d6zlb      0/1     Running       0             4s      10.244.0.29   workflow-control-plane   <none>           <none>
-engine-69b9f97578-mg2bn      1/1     Running       0             56s     10.244.0.26   workflow-control-plane   <none>           <none>
-inventory-6757449cb4-cf997   1/1     Running       0             3m10s   10.244.0.8    workflow-control-plane   <none>           <none>
-inventory-6757449cb4-f57vq   0/1     Running       0             47s     10.244.0.27   workflow-control-plane   <none>           <none>
-kafka-0                      1/1     Running       0             77s     10.244.0.24   workflow-control-plane   <none>           <none>
-kafka-1                      1/1     Running       0             3m8s    10.244.0.17   workflow-control-plane   <none>           <none>
-kafka-2                      1/1     Running       0             3m8s    10.244.0.20   workflow-control-plane   <none>           <none>
-mysql-0                      1/1     Running       0             68s     10.244.0.25   workflow-control-plane   <none>           <none>
-payment-54fd9d5994-kkck5     1/1     Running       0             91s     10.244.0.22   workflow-control-plane   <none>           <none>
-payment-54fd9d5994-ph9gp     1/1     Running       0             3m10s   10.244.0.10   workflow-control-plane   <none>           <none>
-shipping-587b64f67d-fn2cq    1/1     Running       0             3m10s   10.244.0.11   workflow-control-plane   <none>           <none>
-shipping-587b64f67d-x2ffq    1/1     Running       0             3m9s    10.244.0.12   workflow-control-plane   <none>           <none>
+NAME                         READY   STATUS    RESTARTS   AGE    IP            NODE                     NOMINATED NODE   READINESS GATES
+engine-5bfbb56567-9vts7      1/1     Running   0          25s    10.244.0.26   workflow-control-plane   <none>           <none>
+engine-5bfbb56567-vhtnp      0/1     Running   0          10s    10.244.0.28   workflow-control-plane   <none>           <none>
+engine-5f5988c5b5-p5lt2      1/1     Running   0          2m2s   10.244.0.6    workflow-control-plane   <none>           <none>
+inventory-6757449cb4-c98bb   1/1     Running   0          17s    10.244.0.27   workflow-control-plane   <none>           <none>
+inventory-6757449cb4-zsmq9   1/1     Running   0          2m2s   10.244.0.7    workflow-control-plane   <none>           <none>
+kafka-0                      1/1     Running   0          45s    10.244.0.24   workflow-control-plane   <none>           <none>
+kafka-1                      1/1     Running   0          2m2s   10.244.0.17   workflow-control-plane   <none>           <none>
+kafka-2                      1/1     Running   0          2m2s   10.244.0.20   workflow-control-plane   <none>           <none>
+mysql-0                      1/1     Running   0          37s    10.244.0.25   workflow-control-plane   <none>           <none>
+payment-54fd9d5994-74vbj     1/1     Running   0          59s    10.244.0.22   workflow-control-plane   <none>           <none>
+payment-54fd9d5994-s5f44     1/1     Running   0          2m2s   10.244.0.10   workflow-control-plane   <none>           <none>
+shipping-587b64f67d-bw6hz    1/1     Running   0          2m2s   10.244.0.11   workflow-control-plane   <none>           <none>
+shipping-587b64f67d-cx5rn    1/1     Running   0          2m2s   10.244.0.12   workflow-control-plane   <none>           <none>

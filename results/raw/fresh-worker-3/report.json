@@ -1,0 +1,31 @@
+{
+  "run" : "bench-fresh-worker-3",
+  "expectedWorkflows" : 4500,
+  "statuses" : {
+    "COMPLETED" : 4500
+  },
+  "stillOpen" : 0,
+  "expectedTasks" : 22500,
+  "tasksSucceeded" : 22500,
+  "attemptsNotSucceeded" : 0,
+  "peakOpenWorkflows" : 495,
+  "secondsWithAtLeast100kOpen" : 0,
+  "windowSeconds" : 17,
+  "tasksPerSecond" : 1323,
+  "slowestSecondInWindow" : 86,
+  "wholeRunTasksPerSecond" : 1323,
+  "taskPickupMs" : {
+    "p50" : 21,
+    "p95" : 36,
+    "p99" : 191,
+    "p999" : 1263,
+    "max" : 1330
+  },
+  "resultToDatabaseMs" : {
+    "p50" : 29,
+    "p95" : 53,
+    "p99" : 68,
+    "p999" : 84,
+    "max" : 128
+  }
+}

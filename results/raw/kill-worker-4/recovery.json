@@ -1,0 +1,26 @@
+{
+  "run" : "bench-kill-worker-4",
+  "stillOpen" : 0,
+  "tasksWaitingAtKill" : 122,
+  "waitingTasksRestartedAfterMs" : {
+    "p50" : 1000,
+    "p95" : 1214,
+    "p99" : 1214,
+    "p999" : 1214,
+    "max" : 1214
+  },
+  "taskPickupAfterKillMs" : {
+    "p50" : 23,
+    "p95" : 36,
+    "p99" : 1000,
+    "p999" : 1214,
+    "max" : 1214
+  },
+  "resultToDatabaseAfterKillMs" : {
+    "p50" : 31,
+    "p95" : 48,
+    "p99" : 57,
+    "p999" : 67,
+    "max" : 79
+  }
+}

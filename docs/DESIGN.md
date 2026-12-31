@@ -47,13 +47,14 @@ An action that runs out of attempts leads to compensation. A compensation that r
 | Engine dies | Another engine takes over its result partitions and all due workflows |
 | MySQL is down | The API answers 503. Result processing waits and repeats the batch. |
 | Kafka is down | Starts are still accepted. Tasks are sent when it returns. |
-| Kafka loses its data | Topics are created again, dead consumers are replaced, and lost tasks are resent when their attempt ends |
+| Kafka loses its data | Topics are created again, Kafka clients are replaced, and lost tasks are resent when their attempt ends |
 | A task cannot succeed | Dead letter, then compensation |
 | A result cannot be read | It goes to the result dead-letter topic and the others continue |
 
-Two of these needed more than the client libraries offer:
+Three problems showed up only in the fault tests:
 
-- When a broker has forgotten a consumer group, the Kafka client gives the consumer up for good, but polling it only returns nothing. The engine and the worker both notice this and create a new consumer.
+- When a broker has forgotten a consumer group, the Kafka client reports it once and gives the consumer up for good. Spring logs the error and keeps polling, and every later poll returns nothing. The engine and the worker both react to the error with a new consumer.
+- The same broker hands out producer ids from the beginning again. A producer that survived still uses its old id, so two producers can end up sharing one, and Kafka then takes new messages for repeated ones. The producer is therefore replaced together with the consumer.
 - HTTP requests run on platform threads. With virtual threads on Java 21, an engine that restarted into heavy traffic had all its carrier threads pinned and hung for good.
 
 ## Settings that matter

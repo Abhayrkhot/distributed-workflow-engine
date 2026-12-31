@@ -1,6 +1,6 @@
 t+10s force-deleted a payment pod
-t+16s force-deleted a engine pod
+t+15s force-deleted a engine pod
 t+24s force-deleted a kafka pod
-t+33s force-deleted a mysql pod
-t+45s rolling restart of the engine
-t+54s force-deleted a inventory pod
+t+32s force-deleted a mysql pod
+t+44s rolling restart of the engine
+t+52s force-deleted a inventory pod

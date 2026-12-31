@@ -1,0 +1,26 @@
+{
+  "run" : "bench-kill-engine-2",
+  "stillOpen" : 0,
+  "tasksWaitingAtKill" : 458,
+  "waitingTasksRestartedAfterMs" : {
+    "p50" : 2750,
+    "p95" : 2780,
+    "p99" : 2794,
+    "p999" : 2820,
+    "max" : 2820
+  },
+  "taskPickupAfterKillMs" : {
+    "p50" : 33,
+    "p95" : 143,
+    "p99" : 2753,
+    "p999" : 2780,
+    "max" : 2820
+  },
+  "resultToDatabaseAfterKillMs" : {
+    "p50" : 47,
+    "p95" : 160,
+    "p99" : 391,
+    "p999" : 1186,
+    "max" : 1982
+  }
+}

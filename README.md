@@ -8,7 +8,15 @@ Built with Kotlin, Spring Boot 4, MySQL 8.4, Kafka 4.2 and Kubernetes.
 
 ## Results
 
-@@TABLE@@
+| | Measured |
+|---|---|
+| Workflows open at once | 130,996 |
+| Tasks per second | 6,501 over a full minute |
+| Recovery after killing a worker or an engine | 1.27 s at worst over 12 kills, with CPU to spare |
+| Lost workflows or results | 0 of 234,000 workflows and 1,170,000 tasks |
+| Orders with wrong books after the fault tests | 0 of 19,000 |
+
+Four more kills on a saturated machine (95% CPU) took between 2.8 and 18.7 s. They lost nothing, but they show that fast recovery needs free CPU.
 
 Everything ran on one shared 20-core machine with full MySQL durability (`sync_binlog=1`, `innodb_flush_log_at_trx_commit=1`). The method, all runs and the limits are in [docs/RESULTS.md](docs/RESULTS.md), and the raw output is in [results/raw](results/raw).
 
@@ -78,7 +86,7 @@ docker compose --profile demo up -d --build --wait
 Start an order and look at it:
 
 ```bash
-docker compose exec engine wget -qO- --header 'Content-Type: application/json' --post-data '{"workflow":"order","businessKey":"order-1","input":{"sku":"sku-1","quantity":1,"customer":"customer-1","amount":25,"destination":"city-1"}}' http://localhost:8080/api/v1/workflows
+docker compose exec engine wget -qO- --header 'Content-Type: application/json' --post-data '{"workflow":"order","businessKey":"order-1","input":{"sku":"book","quantity":1,"customer":"ada","amount":25,"destination":"london"}}' http://localhost:8080/api/v1/workflows
 ```
 
 ```bash
@@ -117,7 +125,7 @@ Set `WORKFLOW_API_KEY` to require an `X-Api-Key` header. Without it the engine a
 mvn verify
 ```
 
-This needs Java 21 and Docker. It runs @@TESTS@@ tests, including integration tests against real MySQL and Kafka, and a simulation that puts 20,000 random sagas through lost, repeated and reordered messages.
+This needs Java 21 and Docker. It runs 41 tests, including integration tests against real MySQL and Kafka, and a simulation that puts 20,000 random sagas through lost, repeated and reordered messages.
 
 The fault tests check every order against the stock and account tables afterwards:
 

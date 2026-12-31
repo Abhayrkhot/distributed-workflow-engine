@@ -1,0 +1,31 @@
+{
+  "run" : "bench-fresh-engine-3",
+  "expectedWorkflows" : 4500,
+  "statuses" : {
+    "COMPLETED" : 4500
+  },
+  "stillOpen" : 0,
+  "expectedTasks" : 22500,
+  "tasksSucceeded" : 22500,
+  "attemptsNotSucceeded" : 0,
+  "peakOpenWorkflows" : 507,
+  "secondsWithAtLeast100kOpen" : 0,
+  "windowSeconds" : 17,
+  "tasksPerSecond" : 1323,
+  "slowestSecondInWindow" : 34,
+  "wholeRunTasksPerSecond" : 1323,
+  "taskPickupMs" : {
+    "p50" : 16,
+    "p95" : 26,
+    "p99" : 34,
+    "p999" : 789,
+    "max" : 1080
+  },
+  "resultToDatabaseMs" : {
+    "p50" : 22,
+    "p95" : 39,
+    "p99" : 355,
+    "p999" : 1066,
+    "max" : 1163
+  }
+}
