@@ -64,7 +64,7 @@ Runs on a saturated machine:
 | kill-worker-2 | worker | 3,648 ms | 8,768 ms |
 | kill-engine-2 | engine | 2,820 ms | 1,982 ms |
 
-These four came first in their series and missed the 2 s target. The machine was 95% busy at the time, with a 5-minute load average of 82 on 20 threads. This stack does not cause that much load, and the source was not identified. The three `fresh` pairs repeat the same start from empty databases with CPU to spare, and all of them recovered in time.
+These four came first in their series and missed the 2 s target. The machine was 95% busy at the time, with a 5-minute load average of 82 on 20 threads. The load came from an unrelated batch job on the same machine. It ran from 01:20:32 to 01:29:43 UTC, all four kills fall inside that time, and the next kill, two seconds after it ended, recovered in 908 ms. The three `fresh` pairs repeat the same start from empty databases with CPU to spare, and all of them recovered in time.
 
 The lesson holds in production too: recovery under 2 s needs free CPU. Nothing was lost in any of the 16 runs, and every workflow finished.
 
