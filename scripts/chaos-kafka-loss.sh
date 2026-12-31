@@ -13,7 +13,6 @@ sleep 10
 docker compose rm -sf kafka >/dev/null 2>&1 # the broker has no volume, so its data is gone
 echo "removed Kafka with all its data" | tee "$OUT/faults.txt"
 docker compose up -d --wait kafka >/dev/null 2>&1
-docker compose --profile demo restart engine inventory payment shipping >/dev/null 2>&1
-echo "started an empty Kafka and restarted the services" | tee -a "$OUT/faults.txt"
+echo "started an empty Kafka" | tee -a "$OUT/faults.txt"
 wait $LOAD
 bench verify-orders --run "$RUN" --count "$COUNT" | tee "$OUT/verify.json"

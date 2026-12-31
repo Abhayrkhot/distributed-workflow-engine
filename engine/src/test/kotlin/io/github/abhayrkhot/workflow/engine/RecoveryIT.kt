@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
+import org.apache.kafka.clients.admin.AdminClient
 import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Test
@@ -73,12 +74,15 @@ class RecoveryIT : IntegrationTest() {
     @Test
     fun `unreadable messages go to the dead-letter topics and do not block the rest`() {
         kafkaTemplate.send(Topics.RESULTS, marker, "$marker not json".toByteArray())
+        kafkaTemplate.send(Topics.RESULTS, "$marker-null", null)
         val definition = single().also(definitions::register)
         kafkaTemplate.send(Topics.tasks(marker), marker, "$marker not json".toByteArray())
+        kafkaTemplate.send(Topics.tasks(marker), "$marker-null", null)
         worker(marker, "work" to TaskHandler { null })
         awaitStatus(start(definition), Status.COMPLETED)
         for (topic in listOf(Topics.RESULTS_DLQ, Topics.tasksDlq(marker))) {
             KafkaReader(kafka.bootstrapServers, topic).use { reader -> reader.await { it.key() == marker } }
+            KafkaReader(kafka.bootstrapServers, topic).use { reader -> reader.await { it.key() == "$marker-null" } }
         }
     }
 
@@ -98,6 +102,31 @@ class RecoveryIT : IntegrationTest() {
         worker(marker, *handlers)
         await().atMost(Duration.ofSeconds(30)).until { store.list(Status.COMPLETED, null, 2_000).count { it.name == definition.name } == ids.size }
         assertThat(executions).hasSize(3_000)
+    }
+
+    @Test
+    fun `closing a worker waits for running tasks and commits them`() {
+        val definition = single().also(definitions::register)
+        val runs = AtomicInteger()
+        val handler = TaskHandler { runs.incrementAndGet(); delay(400); null }
+        val first = worker(marker, "work" to handler)
+        val ids = (1..20).map { start(definition, "$marker-$it") }
+        await().until { runs.get() == 20 }
+        first.close()
+        worker(marker, "work" to handler)
+        ids.forEach { awaitStatus(it, Status.COMPLETED) }
+        assertThat(runs.get()).isEqualTo(20)
+    }
+
+    @Test
+    fun `missing topics are created again without a restart`() {
+        val definition = single().also(definitions::register)
+        AdminClient.create(mapOf<String, Any>("bootstrap.servers" to kafka.bootstrapServers)).use {
+            it.deleteTopics(listOf(Topics.tasks(marker), Topics.tasksDlq(marker))).all().get(10, TimeUnit.SECONDS)
+        }
+        val id = start(definition.copy(version = 1), marker).also { definitions.topicsMissing() }
+        worker(marker, "work" to TaskHandler { null })
+        awaitStatus(id, Status.COMPLETED, Duration.ofSeconds(45))
     }
 
     @Test

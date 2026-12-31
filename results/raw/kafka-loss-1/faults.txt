@@ -1,2 +1,0 @@
-removed Kafka with all its data
-started an empty Kafka and restarted the services

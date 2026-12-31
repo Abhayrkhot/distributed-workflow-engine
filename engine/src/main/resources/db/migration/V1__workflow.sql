@@ -6,7 +6,7 @@ CREATE TABLE workflow_definitions (
     spec        JSON         NOT NULL,
     created_at  BIGINT       NOT NULL,
     PRIMARY KEY (name, version)
-) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
 
 -- One row holds the whole execution state of a workflow, so every step forward is one atomic update.
 CREATE TABLE workflows (
@@ -24,6 +24,8 @@ CREATE TABLE workflows (
     -- When the engine has to act if nothing else happens: resend, retry, fire a timer or time out.
     due_at            BIGINT       NULL,
     context           JSON         NOT NULL,
+    -- UTF-8 size of the context as sent to workers. Lets batches be limited by size before loading them.
+    context_bytes     INT          NOT NULL,
     failure           TEXT         NULL,
     created_at        BIGINT       NOT NULL,
     updated_at        BIGINT       NOT NULL,
@@ -35,7 +37,7 @@ CREATE TABLE workflows (
     CONSTRAINT workflows_open_has_due CHECK (
         (status IN ('RUNNING', 'COMPENSATING') AND phase IS NOT NULL AND due_at IS NOT NULL)
         OR (status IN ('COMPLETED', 'COMPENSATED', 'FAILED') AND phase IS NULL AND due_at IS NULL))
-) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
 
 -- History: how each attempt ended.
 CREATE TABLE workflow_attempts (
@@ -50,7 +52,7 @@ CREATE TABLE workflow_attempts (
     finished_at  BIGINT       NULL,
     recorded_at  BIGINT       NOT NULL,
     PRIMARY KEY (workflow_id, direction, step, attempt)
-) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
 
 -- Tasks that used up their attempts. Written with the state change, then relayed to Kafka.
 CREATE TABLE dead_letters (
@@ -68,4 +70,4 @@ CREATE TABLE dead_letters (
     PRIMARY KEY (id),
     KEY dead_letters_workflow_idx (workflow_id),
     KEY dead_letters_unpublished_idx (published_at, id)
-) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;

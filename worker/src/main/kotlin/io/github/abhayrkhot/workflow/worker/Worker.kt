@@ -16,13 +16,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -36,7 +37,6 @@ import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.RecordTooLargeException
-import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
 import org.apache.kafka.common.serialization.ByteArraySerializer
 import org.apache.kafka.common.serialization.StringDeserializer
@@ -121,7 +121,6 @@ class Worker(
     /** Stops taking tasks, lets running ones finish within the grace period and commits what is done. */
     override fun close() {
         stopping = true
-        consumer.wakeup()
         poller.join(config.shutdownGraceMs + 10_000)
         scope.cancel()
         producer.close(Duration.ofSeconds(5))
@@ -141,8 +140,6 @@ class Worker(
                     commitProgress(trackers, sync = false)
                 }
             }
-        } catch (e: WakeupException) {
-            if (!stopping) throw e
         } catch (e: Exception) {
             log.error("worker {} stopped", config.workerId, e)
         } finally {
@@ -184,7 +181,7 @@ class Worker(
 
     private suspend fun process(record: ConsumerRecord<String, ByteArray>) {
         val message = try {
-            Json.mapper.readValue(record.value(), TaskMessage::class.java)
+            Json.mapper.readValue(requireNotNull(record.value()) { "empty message" }, TaskMessage::class.java)
         } catch (e: Exception) {
             log.warn("unreadable task at {}-{}@{}", record.topic(), record.partition(), record.offset(), e)
             meters.counter("workflow.worker.unreadable", "queue", config.queue).increment()
@@ -208,10 +205,10 @@ class Worker(
             base.copy(outcome = Outcome.REJECTED, error = describe(e))
         } catch (e: TimeoutCancellationException) {
             base.copy(outcome = Outcome.TIMED_OUT, error = "handler exceeded ${message.handlerTimeoutMs} ms")
-        } catch (e: CancellationException) {
-            throw e // shutting down: leave the offset uncommitted
         } catch (e: Throwable) {
-            if (e is VirtualMachineError) throw e
+            // Cancelled by our own shutdown: report nothing, so another worker repeats the task. A handler can
+            // also end this way because something it waited for was cancelled, which is an ordinary failure.
+            currentCoroutineContext().ensureActive()
             base.copy(outcome = Outcome.FAILED, error = describe(e))
         }
         val finishedAt = System.currentTimeMillis()
@@ -221,7 +218,7 @@ class Worker(
     }
 
     /** Returns once Kafka stored the message. Retries without limit: the task is not done before that. */
-    private suspend fun publish(topic: String, key: String?, value: ByteArray) {
+    private suspend fun publish(topic: String, key: String?, value: ByteArray?) {
         var pause = 100L
         while (true) {
             val failure = suspendCancellableCoroutine<Exception?> { continuation ->
@@ -239,9 +236,9 @@ class Worker(
     }
 
     /** A result Kafka will never take must not block the partition, so report the task as failed instead. */
-    private suspend fun publishTooLarge(topic: String, key: String?, value: ByteArray, cause: Exception) {
-        if (topic != Topics.RESULTS) {
-            log.error("dropping a message of {} bytes that {} does not accept", value.size, topic, cause)
+    private suspend fun publishTooLarge(topic: String, key: String?, value: ByteArray?, cause: Exception) {
+        if (topic != Topics.RESULTS || value == null) {
+            log.error("dropping a message of {} bytes that {} does not accept", value?.size, topic, cause)
             return
         }
         val result = Json.mapper.readValue(value, ResultMessage::class.java)

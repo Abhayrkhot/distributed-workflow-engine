@@ -1,6 +1,7 @@
 package io.github.abhayrkhot.workflow.engine
 
 import io.github.abhayrkhot.workflow.core.AttemptRecord
+import io.github.abhayrkhot.workflow.core.Direction
 import io.github.abhayrkhot.workflow.core.Event
 import io.github.abhayrkhot.workflow.core.Outcome
 import io.github.abhayrkhot.workflow.core.Phase
@@ -45,8 +46,8 @@ class WorkflowEngine(
             ?: throw ApiException.notFound("workflow definition $name${version?.let { " version $it" } ?: ""}")
         val now = System.currentTimeMillis()
         val transition = machine.start(definition, newWorkflowId(now), input, now)
-        val context = transition.state.context.toString()
-        if (context.length > properties.maxContextBytes) throw ApiException.invalid("input is larger than ${properties.maxContextBytes} bytes")
+        val contextBytes = transition.state.context.toString().toByteArray().size
+        if (contextBytes > properties.maxContextBytes) throw ApiException.invalid("input is larger than ${properties.maxContextBytes} bytes")
         val hash = MessageDigest.getInstance("SHA-256").digest(input.toString().toByteArray())
         if (!starts.insert(NewWorkflow(transition.state, name, definition.version, businessKey, hash, now))) {
             val existing = checkNotNull(store.findByBusinessKey(name, businessKey)) { "$name '$businessKey' was deleted while it was started again" }
@@ -58,7 +59,7 @@ class WorkflowEngine(
         meters.counter("workflow.started", "workflow", name).increment()
         if (transition.dispatch) dispatcher.dispatch(listOf(Dispatch(definition, transition.state)))
         return Started(
-            StoredWorkflow(transition.state, name, definition.version, businessKey, hash, context.length, now, now), created = true,
+            StoredWorkflow(transition.state, name, definition.version, businessKey, hash, contextBytes, now, now), created = true,
         )
     }
 
@@ -67,13 +68,28 @@ class WorkflowEngine(
     /** Applies events in order. Events for unknown workflows or that no longer matter are skipped. */
     fun apply(events: List<Incoming>): Int {
         val byWorkflow = events.groupBy { it.workflowId }
-        return commit(byWorkflow) { store.lock(byWorkflow.keys) }
+        return bySize(store.sizes(byWorkflow.keys)).sumOf { ids -> commit(byWorkflow) { store.lock(ids) } }
     }
 
     /** Handles workflows whose due time has passed. Returns how many were changed. */
     fun sweep(limit: Int): Int {
         val due = store.findDue(System.currentTimeMillis(), limit)
-        return if (due.isEmpty()) 0 else commit(null) { store.lockDue(due, System.currentTimeMillis()) }
+        return bySize(due).sumOf { ids -> commit(null) { store.lockDue(ids, System.currentTimeMillis()) } }
+    }
+
+    /** Splits a batch so that its contexts fit into memory together. One large workflow still goes alone. */
+    private fun bySize(workflows: List<Sized>): List<List<UUID>> {
+        val chunks = ArrayList<MutableList<UUID>>()
+        var bytes = 0L
+        for (w in workflows) {
+            if (chunks.isEmpty() || bytes + w.contextBytes > MAX_BATCH_BYTES) {
+                chunks += ArrayList<UUID>()
+                bytes = 0
+            }
+            chunks.last() += w.id
+            bytes += w.contextBytes
+        }
+        return chunks
     }
 
     private class Change(val workflow: StoredWorkflow, val state: WorkflowState, val dispatch: Dispatch?)
@@ -119,8 +135,11 @@ class WorkflowEngine(
     /** An output that no longer fits into a task message would block the workflow for good, so undo the step. */
     private fun bounded(workflow: StoredWorkflow, incoming: Incoming): Event {
         val event = incoming.event
-        if (event !is Event.Result || event.message.outcome != Outcome.SUCCEEDED) return event
+        // Only the output of an action is stored, so nothing else can make the context grow.
+        if (event !is Event.Result || event.message.direction == Direction.COMPENSATION) return event
+        val output = event.message.output ?: return event
         if (workflow.contextBytes + incoming.bytes <= properties.maxContextBytes) return event
+        if (workflow.contextBytes + output.toString().toByteArray().size <= properties.maxContextBytes) return event
         return Event.Result(event.message.copy(outcome = Outcome.REJECTED, output = null, error = "workflow context would exceed ${properties.maxContextBytes} bytes"))
     }
 
@@ -150,6 +169,7 @@ class WorkflowEngine(
 
     private companion object {
         const val MAX_DEADLOCK_RETRIES = 5
+        const val MAX_BATCH_BYTES = 16_000_000L
         val DUE = listOf(Incoming(UUID(0, 0), Event.Due))
     }
 }

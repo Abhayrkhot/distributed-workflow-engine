@@ -50,6 +50,15 @@ class ApiIT : IntegrationTest() {
     }
 
     @Test
+    fun `measures input in bytes and keeps similar business keys apart`() {
+        call("POST", "/api/v1/definitions", definition())
+        val wide = "\u6f22".repeat(200_000) // 200,000 characters, 600,000 bytes
+        assertThat(call("POST", "/api/v1/workflows", """{"workflow":"$marker","businessKey":"wide","input":"$wide"}""").first).isEqualTo(400)
+        val ids = listOf("k", "k ", "K").map { call("POST", "/api/v1/workflows", """{"workflow":"$marker","businessKey":"$it"}""").second!!["id"].stringValue() }
+        assertThat(ids.toSet()).hasSize(3)
+    }
+
+    @Test
     fun `answers bad requests with problem details`() {
         assertThat(call("POST", "/api/v1/workflows", """{"workflow":"missing","businessKey":"k"}""").first).isEqualTo(404)
         assertThat(call("POST", "/api/v1/workflows", "{").first).isEqualTo(400)

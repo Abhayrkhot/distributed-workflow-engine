@@ -12,6 +12,7 @@ import io.github.abhayrkhot.workflow.worker.TaskRejectedException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import org.assertj.core.api.Assertions.assertThat
@@ -120,6 +121,29 @@ class SagaIT : IntegrationTest() {
         val id = start(definition)
         awaitStatus(id, Status.COMPLETED)
         assertThat(store.attempts(id).map { it.record.outcome }).containsExactly(Outcome.TIMED_OUT, Outcome.SUCCEEDED)
+    }
+
+    @Test
+    fun `a context near the limit still completes and compensates`() {
+        // MySQL returns this array with a space after every comma, which must not count.
+        val input = JsonNodeFactory.instance.objectNode()
+        input.putArray("n").apply { repeat(250_000) { add(1) } }
+        val reject = AtomicBoolean(false)
+        worker(marker, "reserve" to recording("ok"), "charge" to recording("ok"), "refund" to recording("done"), "release" to recording("done"),
+            "ship" to TaskHandler { if (reject.get()) throw TaskRejectedException("no carrier") else null })
+        awaitStatus(start(saga(), "$marker-1", input), Status.COMPLETED)
+        reject.set(true)
+        awaitStatus(start(saga(), "$marker-2", input), Status.COMPENSATED)
+    }
+
+    @Test
+    fun `a handler that fails with a cancellation is retried like any other failure`() {
+        val failures = AtomicInteger(1)
+        worker(marker, "reserve" to recording(), "ship" to recording(),
+            "charge" to TaskHandler { if (failures.getAndDecrement() > 0) throw CancellationException("downstream call was cancelled") else null })
+        val id = start(saga())
+        awaitStatus(id, Status.COMPLETED)
+        assertThat(store.attempts(id).filter { it.record.step == 1 }.map { it.record.outcome }).containsExactly(Outcome.FAILED, Outcome.SUCCEEDED)
     }
 
     @Test

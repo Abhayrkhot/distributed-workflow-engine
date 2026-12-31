@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletResponse
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
+import org.slf4j.LoggerFactory
 import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.dao.RecoverableDataAccessException
 import org.springframework.dao.TransientDataAccessException
@@ -147,6 +148,10 @@ class ApiErrors : ResponseEntityExceptionHandler() {
 @Component
 class ApiKeyFilter(properties: EngineProperties) : OncePerRequestFilter() {
     private val key = properties.apiKey.toByteArray()
+
+    init {
+        if (key.isEmpty()) LoggerFactory.getLogger(ApiKeyFilter::class.java).warn("WORKFLOW_API_KEY is not set: the API accepts every caller")
+    }
 
     // servletPath is decoded and normalised, so "/actuator/..;/api" does not get through.
     override fun shouldNotFilter(request: HttpServletRequest) = key.isEmpty() || request.servletPath.startsWith("/actuator/")

@@ -52,13 +52,15 @@ abstract class IntegrationTest {
     fun stopWorkers() = workers.parallelStream().forEach { it.close() }
 
     companion object {
-        val mysql: MySQLContainer = MySQLContainer("mysql:8.4.13").withDatabaseName("workflow").withUsername("workflow").withPassword("workflow")
+        val mysql: MySQLContainer = MySQLContainer("mysql:8.4.13").withDatabaseName("workflow").withUsername("workflow").withPassword("workflow").withStartupTimeout(Duration.ofMinutes(3))
         val kafka: KafkaContainer = KafkaContainer("apache/kafka:4.2.2")
             .withEnv("KAFKA_GROUP_CONSUMER_MIN_SESSION_TIMEOUT_MS", "1000")
             .withEnv("KAFKA_GROUP_CONSUMER_SESSION_TIMEOUT_MS", "1200")
             .withEnv("KAFKA_GROUP_CONSUMER_MIN_HEARTBEAT_INTERVAL_MS", "100")
             .withEnv("KAFKA_GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS", "300")
             .withEnv("KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", "0")
+            .withStartupTimeout(Duration.ofMinutes(3))
+            .withStartupAttempts(3) // on CI runners the start script sometimes fails with "text file busy" (exit 126)
 
         init {
             Startables.deepStart(mysql, kafka).join()
@@ -67,7 +69,7 @@ abstract class IntegrationTest {
         @JvmStatic
         @DynamicPropertySource
         fun properties(registry: DynamicPropertyRegistry) {
-            registry.add("spring.datasource.url") { mysql.jdbcUrl + "?rewriteBatchedStatements=true&connectionTimeZone=UTC" }
+            registry.add("spring.datasource.url") { mysql.jdbcUrl + "?rewriteBatchedStatements=true&connectionTimeZone=UTC&sessionVariables=wait_timeout=60,innodb_lock_wait_timeout=10" }
             registry.add("spring.datasource.username") { mysql.username }
             registry.add("spring.datasource.password") { mysql.password }
             registry.add("spring.kafka.bootstrap-servers") { kafka.bootstrapServers }

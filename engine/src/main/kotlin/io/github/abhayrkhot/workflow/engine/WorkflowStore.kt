@@ -29,6 +29,8 @@ class StoredWorkflow(
     val updatedAt: Long,
 )
 
+class Sized(val id: UUID, val contextBytes: Int)
+
 /** A task Kafka stored, identified by the exact state that produced it. */
 data class Confirmation(val state: WorkflowState, val expiresAt: Long)
 
@@ -47,8 +49,8 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
         // Not INSERT IGNORE: that would also turn invalid values into warnings.
         batch(
             """INSERT INTO workflows (id, name, version, business_key, input_hash, status, phase, step, attempt, round_start,
-                                      cancel_requested, due_at, context, failure, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE workflows.id = workflows.id""",
+                                      cancel_requested, due_at, context, context_bytes, failure, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE workflows.id = workflows.id""",
             workflows,
         ) { w ->
             val s = w.state
@@ -64,10 +66,12 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
             setInt(10, s.roundStart)
             setBoolean(11, s.cancelRequested)
             setNullableLong(12, s.dueAt)
-            setString(13, s.context.toString())
-            setString(14, s.failure)
-            setLong(15, w.createdAt)
+            val context = s.context.toString()
+            setString(13, context)
+            setInt(14, context.toByteArray().size)
+            setString(15, s.failure)
             setLong(16, w.createdAt)
+            setLong(17, w.createdAt)
         }
         return jdbc.query(
             "SELECT id FROM workflows WHERE id IN (${placeholders(workflows.size)})",
@@ -93,8 +97,11 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
         WORKFLOW, *ids.map { it.toBytes() }.toTypedArray(),
     )
 
-    fun findDue(now: Long, limit: Int): List<UUID> = jdbc.query(
-        "SELECT id FROM workflows WHERE due_at <= ? ORDER BY due_at LIMIT ?", { rs, _ -> rs.getBytes(1).toUuid() }, now, limit,
+    fun findDue(now: Long, limit: Int): List<Sized> =
+        jdbc.query("SELECT id, context_bytes FROM workflows WHERE due_at <= ? ORDER BY due_at LIMIT ?", SIZED, now, limit)
+
+    fun sizes(ids: Collection<UUID>): List<Sized> = jdbc.query(
+        "SELECT id, context_bytes FROM workflows WHERE id IN (${placeholders(ids.size)})", SIZED, *ids.map { it.toBytes() }.toTypedArray(),
     )
 
     /**
@@ -114,21 +121,11 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
     ) { it.stateValues() }
 
     fun updateWithContext(states: List<WorkflowState>, now: Long) {
-        val columns = STATE_COLUMNS + "context"
-        var chunk = ArrayList<Pair<WorkflowState, String>>()
-        var chars = 0
-        fun flush() {
-            bulkUpdate(chunk, columns, columns.joinToString { "w.$it = v.$it" } + ", w.updated_at = $now") { (s, context) -> s.stateValues() + context }
-            chunk = ArrayList()
-            chars = 0
+        val columns = STATE_COLUMNS + "context" + "context_bytes"
+        bulkUpdate(states, columns, columns.joinToString { "w.$it = v.$it" } + ", w.updated_at = $now") { s ->
+            val context = s.context.toString()
+            s.stateValues() + context + context.toByteArray().size
         }
-        for (state in states) {
-            val context = state.context.toString()
-            if (chars + context.length > MAX_STATEMENT_CHARS) flush()
-            chunk += state to context
-            chars += context.length
-        }
-        flush()
     }
 
     /**
@@ -241,28 +238,28 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
         if (value == null) setNull(index, Types.BIGINT) else setLong(index, value)
 
     private companion object {
-        const val MAX_STATEMENT_CHARS = 8_000_000
         val STATE_COLUMNS = listOf("status", "phase", "step", "attempt", "round_start", "cancel_requested", "due_at", "failure")
 
         const val COLUMNS = "id, name, version, business_key, input_hash, status, phase, step, attempt, round_start, " +
-            "cancel_requested, due_at, context, failure, created_at, updated_at"
+            "cancel_requested, due_at, context, context_bytes, failure, created_at, updated_at"
 
         fun placeholders(count: Int) = List(count) { "?" }.joinToString(",")
 
         fun ResultSet.nullableLong(column: String): Long? = getLong(column).takeUnless { wasNull() }
 
         val WORKFLOW = RowMapper { rs, _ ->
-            val context = rs.getString("context")
             StoredWorkflow(
                 WorkflowState(
                     rs.getBytes("id").toUuid(), Status.valueOf(rs.getString("status")), rs.getString("phase")?.let(Phase::valueOf),
                     rs.getInt("step"), rs.getInt("attempt"), rs.getInt("round_start"), rs.getBoolean("cancel_requested"),
-                    rs.nullableLong("due_at"), Json.mapper.readTree(context) as ObjectNode, rs.getString("failure"),
+                    rs.nullableLong("due_at"), Json.mapper.readTree(rs.getString("context")) as ObjectNode, rs.getString("failure"),
                 ),
                 rs.getString("name"), rs.getInt("version"), rs.getString("business_key"), rs.getBytes("input_hash"),
-                context.length, rs.getLong("created_at"), rs.getLong("updated_at"),
+                rs.getInt("context_bytes"), rs.getLong("created_at"), rs.getLong("updated_at"),
             )
         }
+
+        val SIZED = RowMapper { rs, _ -> Sized(rs.getBytes(1).toUuid(), rs.getInt(2)) }
 
         val DEAD_LETTER = RowMapper { rs, _ ->
             DeadLetterRow(

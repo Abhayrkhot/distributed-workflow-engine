@@ -6,21 +6,18 @@ import io.github.abhayrkhot.workflow.core.WorkflowDefinition
 import java.util.concurrent.ConcurrentHashMap
 import org.apache.kafka.clients.admin.NewTopic
 import org.slf4j.LoggerFactory
-import org.springframework.boot.context.event.ApplicationReadyEvent
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Configuration
-import org.springframework.context.event.EventListener
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.kafka.KafkaException
 import org.springframework.kafka.config.TopicBuilder
 import org.springframework.kafka.core.KafkaAdmin
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
 /** Definitions never change once registered, so a running workflow keeps the steps it started with. */
 @Component
 class Definitions(private val jdbc: JdbcTemplate, private val admin: KafkaAdmin, private val properties: EngineProperties) {
 
+    private val log = LoggerFactory.getLogger(Definitions::class.java)
     private val cache = ConcurrentHashMap<Pair<String, Int>, WorkflowDefinition>()
 
     /** Registering the same definition again is allowed, so services can do it at every start. */
@@ -44,15 +41,30 @@ class Definitions(private val jdbc: JdbcTemplate, private val admin: KafkaAdmin,
         }
     }
 
-    /** Brings the topics back if Kafka was replaced or lost its data. Open workflows then send their tasks again. */
-    @EventListener(ApplicationReadyEvent::class)
-    fun restoreTopics() {
-        val queues = jdbc.queryForList("SELECT spec FROM workflow_definitions", String::class.java)
-            .flatMap { Json.mapper.readValue(it, WorkflowDefinition::class.java).queues }.toSet()
+    @Volatile private var topicsReady = false
+
+    /** Asks for a new check after a topic turned out to be missing. */
+    fun topicsMissing() {
+        topicsReady = false
+    }
+
+    /**
+     * Creates what is missing: at startup, when Kafka was not reachable then, and after it lost its data. In
+     * the last case open workflows send their tasks again once their attempts expire.
+     */
+    @Scheduled(fixedDelay = 2_000)
+    fun ensureTopics() {
+        if (topicsReady) return
         try {
-            createTopics(queues)
-        } catch (e: KafkaException) {
-            LoggerFactory.getLogger(Definitions::class.java).warn("could not check the task topics: {}", e.toString())
+            topicsReady = true
+            admin.createOrModifyTopics(*listOf(Topics.RESULTS, Topics.RESULTS_DLQ, Topics.DEAD_TASKS).map(properties::topic).toTypedArray())
+            createTopics(
+                jdbc.queryForList("SELECT spec FROM workflow_definitions", String::class.java)
+                    .flatMap { Json.mapper.readValue(it, WorkflowDefinition::class.java).queues }.toSet(),
+            )
+        } catch (e: Exception) {
+            topicsReady = false
+            log.warn("could not check the topics, will try again: {}", e.toString())
         }
     }
 
@@ -78,10 +90,3 @@ class Definitions(private val jdbc: JdbcTemplate, private val admin: KafkaAdmin,
 
 fun EngineProperties.topic(name: String): NewTopic =
     TopicBuilder.name(name).partitions(topicPartitions).replicas(topicReplicas.toInt()).build()
-
-@Configuration
-class EngineTopics(private val properties: EngineProperties) {
-    @Bean fun resultsTopic() = properties.topic(Topics.RESULTS)
-    @Bean fun resultsDlqTopic() = properties.topic(Topics.RESULTS_DLQ)
-    @Bean fun deadTasksTopic() = properties.topic(Topics.DEAD_TASKS)
-}

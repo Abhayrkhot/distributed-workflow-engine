@@ -124,5 +124,5 @@ fun recovery(options: Options): Boolean = database("workflow").use { db ->
         "waitingTasksRestartedAfterMs" to percentiles(orphaned.toLongArray()),
         "taskPickupAfterKillMs" to percentiles(pickup.toLongArray()), "resultToDatabaseAfterKillMs" to percentiles(record.toLongArray()),
     )))
-    open == 0L
+    open == 0L && pickup.isNotEmpty() && maxOf(pickup.max(), record.max()) <= options.long("max-ms", 2_000)
 }

@@ -1,2 +1,0 @@
- 23:42:05 up 19 days, 21:40,  3 users,  load average: 19.78, 35.27, 27.03
- 23:45:07 up 19 days, 21:43,  3 users,  load average: 12.69, 25.42, 24.67

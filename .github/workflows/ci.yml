@@ -20,7 +20,7 @@ jobs:
           java-version: 21
           cache: maven
       - name: Unit and integration tests (Testcontainers)
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp verify -Dit.forks=1
 
   images:
     runs-on: ubuntu-latest

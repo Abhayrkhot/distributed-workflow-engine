@@ -60,7 +60,7 @@ data class WorkflowDefinition(val name: String, val version: Int, val steps: Lis
                 "step ${step.name} must have either an action or waitMs"
             }
             require(step.waitMs == null || step.compensation == null) { "timer ${step.name} cannot have a compensation" }
-            require(step.waitMs == null || step.waitMs >= 0) { "step ${step.name}: waitMs must not be negative" }
+            require(step.waitMs == null || step.waitMs in 0..MAX_MS) { "step ${step.name}: waitMs must be between 0 and $MAX_MS" }
             listOfNotNull(step.action, step.compensation).forEach { it.validate(step.name) }
         }
     }
@@ -73,6 +73,7 @@ data class WorkflowDefinition(val name: String, val version: Int, val steps: Lis
             "step $step: backoff must satisfy 1 <= initialBackoffMs <= maxBackoffMs and multiplier >= 1"
         }
         require(handlerTimeoutMs >= 1) { "step $step: handlerTimeoutMs must be at least 1" }
+        require(retry.maxBackoffMs <= MAX_MS && scheduleToCloseMs <= MAX_MS) { "step $step: times must not exceed $MAX_MS ms" }
         require(scheduleToCloseMs > handlerTimeoutMs) { "step $step: scheduleToCloseMs must exceed handlerTimeoutMs" }
     }
 
@@ -83,6 +84,8 @@ data class WorkflowDefinition(val name: String, val version: Int, val steps: Lis
 
     companion object {
         const val INPUT = "input"
+        /** Ten years. Far from any overflow when added to the current time. */
+        const val MAX_MS = 315_360_000_000L
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
     }
 }

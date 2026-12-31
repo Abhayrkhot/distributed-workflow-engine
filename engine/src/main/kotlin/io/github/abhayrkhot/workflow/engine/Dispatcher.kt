@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import org.apache.kafka.common.errors.TimeoutException
 import org.slf4j.LoggerFactory
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.stereotype.Component
@@ -31,6 +32,7 @@ class Dispatcher(
     private val kafka: KafkaTemplate<String, ByteArray>,
     private val store: WorkflowStore,
     private val machine: StateMachine,
+    private val definitions: Definitions,
     private val tx: TransactionTemplate,
     meters: MeterRegistry,
 ) {
@@ -51,17 +53,24 @@ class Dispatcher(
     }
 
     fun dispatch(dispatches: List<Dispatch>) {
+        val missing = HashSet<String>()
         for (d in dispatches) {
             val key = d.state.key()
-            if (!inFlight.add(key)) continue
+            val topic = Topics.tasks(machine.currentTask(d.definition, d.state).queue)
+            // These stay READY and are sent again after the grace period.
+            if (topic in missing || !inFlight.add(key)) continue
             try {
                 val message = machine.taskMessage(d.definition, d.state, System.currentTimeMillis())
-                val topic = Topics.tasks(machine.currentTask(d.definition, d.state).queue)
                 kafka.send(topic, d.state.id.toString(), Json.mapper.writeValueAsBytes(message)).whenComplete { _, e ->
                     if (e == null) stored += Confirmation(d.state, message.expiresAt) else failed(key, e)
                 }
             } catch (e: Exception) {
                 failed(key, e)
+                if (generateSequence<Throwable>(e) { it.cause }.any { it is TimeoutException }) {
+                    // send() waited for a topic that does not answer. Once per batch is enough.
+                    missing += topic
+                    definitions.topicsMissing()
+                }
             }
         }
     }

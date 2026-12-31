@@ -33,6 +33,7 @@ class DefinitionTest {
         assertThatIllegalArgumentException().isThrownBy {
             workflow("timeouts", 1) { step("a", "q") { handlerTimeoutMs = 10; scheduleToCloseMs = 10 } }
         }
+        assertThatIllegalArgumentException().isThrownBy { workflow("overflow", 1) { wait("w", Long.MAX_VALUE) } }
         assertThatIllegalArgumentException().isThrownBy {
             WorkflowDefinition("neither", 1, listOf(StepSpec("a"))).validate()
         }

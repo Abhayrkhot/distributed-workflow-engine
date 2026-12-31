@@ -9,13 +9,18 @@ spring:
     connect-retries: 60
     connect-retries-interval: 2s
   datasource:
+    # wait_timeout frees the row locks of an engine whose machine vanished without closing its connections.
     # rewriteBatchedStatements turns a batch into one round trip; throughput depends on it.
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:workflow}?rewriteBatchedStatements=true&cachePrepStmts=true&connectionTimeZone=UTC&characterEncoding=UTF-8&connectTimeout=3000&socketTimeout=30000&${DB_PARAMS:allowPublicKeyRetrieval=true}
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:workflow}?rewriteBatchedStatements=true&cachePrepStmts=true&connectionTimeZone=UTC&characterEncoding=UTF-8&connectTimeout=3000&socketTimeout=30000&sessionVariables=wait_timeout=60,innodb_lock_wait_timeout=10&${DB_PARAMS:allowPublicKeyRetrieval=true}
     username: ${DB_USER:workflow}
     password: ${DB_PASSWORD:workflow}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:30}
       connection-timeout: 5000
+      # Below wait_timeout, so idle connections stay open.
+      keepalive-time: 30000
+      # Moves to the new primary soon after a failover.
+      max-lifetime: 600000
       # Without gap locks, batches that touch neighbouring rows do not block each other.
       transaction-isolation: TRANSACTION_READ_COMMITTED
   kafka:
@@ -29,7 +34,7 @@ spring:
         linger.ms: 2
         delivery.timeout.ms: 30000
         request.timeout.ms: 10000
-        max.block.ms: 5000
+        max.block.ms: 2000
     consumer:
       group-id: workflow-engine
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer

@@ -10,6 +10,10 @@
   </parent>
   <artifactId>workflow-engine</artifactId>
 
+  <properties>
+    <it.forks>3</it.forks>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.github.abhayrkhot.workflow</groupId>
@@ -99,8 +103,8 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
-          <!-- Each test class gets its own JVM, MySQL and Kafka, so the classes can run side by side. -->
-          <forkCount>3</forkCount>
+          <!-- Each fork has its own MySQL and Kafka, so test classes can run side by side. -->
+          <forkCount>${it.forks}</forkCount>
           <forkedProcessTimeoutInSeconds>240</forkedProcessTimeoutInSeconds>
           <properties>
             <configurationParameters>junit.jupiter.execution.timeout.default = 60 s</configurationParameters>

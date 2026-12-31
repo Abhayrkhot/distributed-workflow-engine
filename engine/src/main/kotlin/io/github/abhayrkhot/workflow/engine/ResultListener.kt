@@ -10,13 +10,14 @@ import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.dao.NonTransientDataAccessException
-import org.springframework.dao.NonTransientDataAccessResourceException
+import org.springframework.dao.DataAccessException
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.kafka.annotation.KafkaListener
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.kafka.listener.CommonErrorHandler
 import org.springframework.kafka.listener.DefaultErrorHandler
 import org.springframework.stereotype.Component
+import org.springframework.transaction.TransactionException
 import org.springframework.util.backoff.ExponentialBackOff
 
 /** Applies worker results in batches. Offsets are committed after the database, so a crash repeats a batch. */
@@ -62,8 +63,12 @@ class ResultListener(
         meters.counter("workflow.results.dead.lettered").increment()
     }
 
+    /**
+     * True when repeating cannot help: the database refused the values, or our own code failed on them. Every
+     * other database error is retried, also unclassified ones such as "server is read-only" during a failover.
+     */
     private fun isPermanent(e: Exception) =
-        (e is NonTransientDataAccessException && e !is NonTransientDataAccessResourceException) || e is IllegalStateException
+        e is DataIntegrityViolationException || (e !is DataAccessException && e !is TransactionException)
 }
 
 @Configuration
