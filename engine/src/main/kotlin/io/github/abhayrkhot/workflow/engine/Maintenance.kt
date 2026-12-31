@@ -60,7 +60,9 @@ class Maintenance(
 
     /**
      * The Kafka client gives a consumer up for good on some errors, such as a group the broker has forgotten
-     * after losing its data. Without new consumers this engine would run on without reading any result.
+     * after losing its data. Without new consumers this engine would run on without reading any result. The
+     * producer is replaced too, because such a broker hands out its id a second time and then takes new messages
+     * for repeated ones.
      */
     @Scheduled(fixedDelay = 1_000)
     fun reviveListener() = guarded("listener check") {
@@ -69,6 +71,7 @@ class Maintenance(
             log.error("the result consumers stopped unexpectedly, starting them again")
             container.stop()
             container.start()
+            kafka.producerFactory.reset()
         }
     }
 

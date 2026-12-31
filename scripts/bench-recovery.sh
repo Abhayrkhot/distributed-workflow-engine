@@ -11,7 +11,7 @@ docker compose --profile bench up -d bench-worker >/dev/null 2>&1
 bench load --engine http://engine:8080 --run "$RUN" --rate "$RATE" --count "$COUNT" > "$OUT/load.json" &
 LOAD=$!
 sleep "$KILL_AFTER"
-VICTIM=$(docker compose --profile bench ps -q "$TARGET" | head -1)
+read -r VICTIM < <(docker compose --profile bench ps -q "$TARGET")
 # Taken before the signal, so the measured time includes the kill itself.
 AT=$(date +%s%3N)
 docker kill -s KILL "$VICTIM" >/dev/null

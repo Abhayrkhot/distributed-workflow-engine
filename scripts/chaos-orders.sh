@@ -15,7 +15,7 @@ LOAD=$!
 start=$SECONDS
 note() { echo "t+$((SECONDS - start))s $*" | tee -a "$OUT/faults.txt"; }
 crash() { # crash <service> <seconds down>
-  local id; id=$(docker compose --profile demo ps -q "$1" | head -1)
+  local id; read -r id < <(docker compose --profile demo ps -q "$1")
   docker kill -s KILL "$id" >/dev/null; note "SIGKILL $1"
   sleep "$2"; docker start "$id" >/dev/null; note "started $1"
 }

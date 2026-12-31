@@ -104,7 +104,7 @@ class Worker(
     @Volatile private var alive = false
     /** Only touched by the poll thread, because KafkaConsumer is not thread safe. */
     private var consumer = newConsumer()
-    private val producer = KafkaProducer(producerProperties(), StringSerializer(), ByteArraySerializer())
+    @Volatile private var producer = newProducer()
     private val poller = thread(start = false, name = "worker-${config.queue}") { pollLoop() }
 
     init {
@@ -129,8 +129,10 @@ class Worker(
     }
 
     /**
-     * Starts over with a new consumer when the client gives the old one up, which it does for example when the
-     * broker has forgotten the group after losing its data. Unfinished tasks are then delivered again.
+     * Starts over with new clients when Kafka's client gives the consumer up, which it does for example when the broker has
+     * forgotten the group after losing its data. Unfinished tasks are then delivered again. The producer has to go
+     * too: such a broker also hands out producer ids from the beginning again, and with an id in use twice it
+     * takes new messages for repeated ones and drops them.
      */
     private fun pollLoop() {
         var pause = 500L
@@ -143,6 +145,10 @@ class Worker(
                 meters.counter("workflow.worker.consumer.failures", "queue", config.queue).increment()
                 closeConsumer()
                 trackers.clear()
+                // Results still in the old producer fail when it closes, and publish() repeats them on the new one.
+                val old = producer
+                producer = newProducer()
+                old.close(Duration.ofSeconds(1))
                 pause = if (System.nanoTime() - started > STABLE_NANOS) 500 else minOf(pause * 2, 10_000)
                 Thread.sleep(pause)
                 consumer = newConsumer()
@@ -168,6 +174,8 @@ class Worker(
     }
 
     private fun newConsumer() = KafkaConsumer(consumerProperties(), StringDeserializer(), ByteArrayDeserializer())
+
+    private fun newProducer() = KafkaProducer(producerProperties(), StringSerializer(), ByteArraySerializer())
 
     private fun closeConsumer() {
         try {

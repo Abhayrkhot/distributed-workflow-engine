@@ -134,13 +134,15 @@ class RecoveryIT : IntegrationTest() {
     }
 
     @Test
-    fun `result consumers that the client gave up on are replaced`() {
+    fun `Kafka clients are replaced when the broker has forgotten them`() {
+        val producer = kafkaTemplate.producerFactory.createProducer()
         val container = listeners.getListenerContainer(ResultListener.ID)!!
         consumerFactory.createConsumer("$marker-unused", null).use {
             errorHandler.handleOtherException(GroupIdNotFoundException("group is gone"), it, container, true)
         }
         assertThat(container.isInExpectedState).isFalse()
         await().atMost(Duration.ofSeconds(20)).until { container.isRunning && container.isInExpectedState }
+        await().atMost(Duration.ofSeconds(20)).until { kafkaTemplate.producerFactory.createProducer() !== producer }
         val definition = single().also(definitions::register)
         worker(marker, "work" to TaskHandler { null })
         awaitStatus(start(definition), Status.COMPLETED)
