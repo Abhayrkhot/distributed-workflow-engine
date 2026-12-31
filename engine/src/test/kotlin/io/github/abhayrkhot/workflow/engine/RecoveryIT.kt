@@ -38,7 +38,7 @@ class RecoveryIT : IntegrationTest() {
         val definition = single().also(definitions::register)
         val now = System.currentTimeMillis()
         val state = machine.start(definition, newWorkflowId(), JsonNodeFactory.instance.objectNode(), now).state
-        store.insert(state, definition.name, 1, marker, ByteArray(32), now)
+        store.insertNew(listOf(NewWorkflow(state, definition.name, 1, marker, ByteArray(32), now)))
         worker(marker, "work" to TaskHandler { null })
         val done = awaitStatus(state.id, Status.COMPLETED)
         assertThat(store.attempts(state.id).single().record.attempt).isEqualTo(1)
@@ -50,7 +50,7 @@ class RecoveryIT : IntegrationTest() {
         val definition = single().also(definitions::register)
         val now = System.currentTimeMillis()
         val state = machine.start(definition, newWorkflowId(), JsonNodeFactory.instance.objectNode(), now).state
-        store.insert(state, definition.name, 1, marker, ByteArray(32), now)
+        store.insertNew(listOf(NewWorkflow(state, definition.name, 1, marker, ByteArray(32), now)))
         store.confirmDispatched(listOf(Confirmation(state, now + 300))) // confirmed, yet no worker ever gets it
         worker(marker, "work" to TaskHandler { null })
         awaitStatus(state.id, Status.COMPLETED)
@@ -107,7 +107,7 @@ class RecoveryIT : IntegrationTest() {
         fun insert(status: Status): UUID {
             val state = machine.start(definition, newWorkflowId(old), JsonNodeFactory.instance.objectNode(), old).state
                 .copy(status = status, phase = null, dueAt = null)
-            store.insert(state, definition.name, 1, "$marker-$status", ByteArray(32), old)
+            store.insertNew(listOf(NewWorkflow(state, definition.name, 1, "$marker-$status", ByteArray(32), old)))
             return state.id
         }
         val completed = insert(Status.COMPLETED)

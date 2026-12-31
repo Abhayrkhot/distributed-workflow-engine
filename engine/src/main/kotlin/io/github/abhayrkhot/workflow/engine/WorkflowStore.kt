@@ -42,14 +42,37 @@ data class DeadLetterRow(
 @Repository
 class WorkflowStore(private val jdbc: JdbcTemplate) {
 
-    fun insert(state: WorkflowState, name: String, version: Int, businessKey: String, inputHash: ByteArray, now: Long) {
-        jdbc.update(
+    /** Inserts workflows whose business key is free and returns their ids. */
+    fun insertNew(workflows: List<NewWorkflow>): Set<UUID> {
+        // Not INSERT IGNORE: that would also turn invalid values into warnings.
+        batch(
             """INSERT INTO workflows (id, name, version, business_key, input_hash, status, phase, step, attempt, round_start,
                                       cancel_requested, due_at, context, failure, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            state.id.toBytes(), name, version, businessKey, inputHash, state.status.name, state.phase?.name, state.step,
-            state.attempt, state.roundStart, state.cancelRequested, state.dueAt, state.context.toString(), state.failure, now, now,
-        )
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE workflows.id = workflows.id""",
+            workflows,
+        ) { w ->
+            val s = w.state
+            setBytes(1, s.id.toBytes())
+            setString(2, w.name)
+            setInt(3, w.version)
+            setString(4, w.businessKey)
+            setBytes(5, w.inputHash)
+            setString(6, s.status.name)
+            setString(7, s.phase?.name)
+            setInt(8, s.step)
+            setInt(9, s.attempt)
+            setInt(10, s.roundStart)
+            setBoolean(11, s.cancelRequested)
+            setNullableLong(12, s.dueAt)
+            setString(13, s.context.toString())
+            setString(14, s.failure)
+            setLong(15, w.createdAt)
+            setLong(16, w.createdAt)
+        }
+        return jdbc.query(
+            "SELECT id FROM workflows WHERE id IN (${placeholders(workflows.size)})",
+            { rs, _ -> rs.getBytes(1).toUuid() }, *workflows.map { it.state.id.toBytes() }.toTypedArray(),
+        ).toSet()
     }
 
     fun find(id: UUID): StoredWorkflow? =
@@ -70,37 +93,75 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
         WORKFLOW, *ids.map { it.toBytes() }.toTypedArray(),
     )
 
-    /** Locks workflows whose time has come. SKIP LOCKED lets several engines share the work. */
-    fun lockDue(now: Long, limit: Int): List<StoredWorkflow> = jdbc.query(
-        "SELECT $COLUMNS FROM workflows WHERE due_at <= ? ORDER BY due_at LIMIT ? FOR UPDATE SKIP LOCKED",
-        WORKFLOW, now, limit,
+    fun findDue(now: Long, limit: Int): List<UUID> = jdbc.query(
+        "SELECT id FROM workflows WHERE due_at <= ? ORDER BY due_at LIMIT ?", { rs, _ -> rs.getBytes(1).toUuid() }, now, limit,
     )
 
-    /** The caller holds the row locks. */
-    fun update(states: List<WorkflowState>, now: Long) = batch(
-        """UPDATE workflows SET status = ?, phase = ?, step = ?, attempt = ?, round_start = ?, cancel_requested = ?,
-                                due_at = ?, failure = ?, updated_at = ? WHERE id = ?""",
-        states,
-    ) { s -> setState(s, now); setBytes(10, s.id.toBytes()) }
+    /**
+     * Locks those of [ids] that are still due. SKIP LOCKED lets several engines share the work.
+     *
+     * The search in [findDue] takes no locks on purpose. A locking scan of the due_at index would block every
+     * update that moves a due time, and the more rows are overdue the worse that gets.
+     */
+    fun lockDue(ids: List<UUID>, now: Long): List<StoredWorkflow> = jdbc.query(
+        "SELECT $COLUMNS FROM workflows FORCE INDEX (PRIMARY) WHERE id IN (${placeholders(ids.size)}) AND due_at <= ? ORDER BY id FOR UPDATE SKIP LOCKED",
+        WORKFLOW, *ids.map { it.toBytes() }.toTypedArray(), now,
+    )
 
-    fun updateWithContext(states: List<WorkflowState>, now: Long) = batch(
-        """UPDATE workflows SET status = ?, phase = ?, step = ?, attempt = ?, round_start = ?, cancel_requested = ?,
-                                due_at = ?, failure = ?, updated_at = ?, context = ? WHERE id = ?""",
-        states,
-    ) { s -> setState(s, now); setString(10, s.context.toString()); setBytes(11, s.id.toBytes()) }
+    /** The caller holds the row locks. The context is only written where it changed, because it can be large. */
+    fun update(states: List<WorkflowState>, now: Long) = bulkUpdate(
+        states, STATE_COLUMNS, STATE_COLUMNS.joinToString { "w.$it = v.$it" } + ", w.updated_at = $now",
+    ) { it.stateValues() }
 
-    /** Does nothing for a workflow that has moved on, for example because the result was faster. */
-    fun confirmDispatched(confirmations: List<Confirmation>) = batch(
-        """UPDATE workflows SET phase = 'DISPATCHED', due_at = ?
-            WHERE id = ? AND phase = 'READY' AND status = ? AND step = ? AND attempt = ?""",
-        confirmations.sortedBy { it.state.id.toString() },
-    ) { c ->
-        setLong(1, c.expiresAt)
-        setBytes(2, c.state.id.toBytes())
-        setString(3, c.state.status.name)
-        setInt(4, c.state.step)
-        setInt(5, c.state.attempt)
+    fun updateWithContext(states: List<WorkflowState>, now: Long) {
+        val columns = STATE_COLUMNS + "context"
+        var chunk = ArrayList<Pair<WorkflowState, String>>()
+        var chars = 0
+        fun flush() {
+            bulkUpdate(chunk, columns, columns.joinToString { "w.$it = v.$it" } + ", w.updated_at = $now") { (s, context) -> s.stateValues() + context }
+            chunk = ArrayList()
+            chars = 0
+        }
+        for (state in states) {
+            val context = state.context.toString()
+            if (chars + context.length > MAX_STATEMENT_CHARS) flush()
+            chunk += state to context
+            chars += context.length
+        }
+        flush()
     }
+
+    /**
+     * Marks tasks as dispatched unless their workflow has moved on. Needs a transaction.
+     *
+     * Rows locked by someone else are skipped, not waited for: they are being moved on right now, usually by the
+     * task's own result. Waiting here while holding hundreds of other rows would stall every result behind them.
+     */
+    fun confirmDispatched(confirmations: List<Confirmation>) {
+        val free = jdbc.query(
+            "SELECT id FROM workflows WHERE id IN (${placeholders(confirmations.size)}) AND phase = 'READY' ORDER BY id FOR UPDATE SKIP LOCKED",
+            { rs, _ -> rs.getBytes(1).toUuid() }, *confirmations.map { it.state.id.toBytes() }.toTypedArray(),
+        ).toSet()
+        bulkUpdate(
+            confirmations.filter { it.state.id in free }, listOf("status", "step", "attempt", "due_at"),
+            "w.phase = 'DISPATCHED', w.due_at = v.due_at",
+            " AND w.phase = 'READY' AND w.status = v.status AND w.step = v.step AND w.attempt = v.attempt",
+        ) { (s, expiresAt) -> listOf(s.id.toBytes(), s.status.name, s.step, s.attempt, expiresAt) }
+    }
+
+    /** One statement for many rows. Hundreds of single UPDATEs would each be parsed and planned. */
+    private fun <T> bulkUpdate(rows: List<T>, columns: List<String>, set: String, condition: String = "", values: (T) -> List<Any?>) {
+        if (rows.isEmpty()) return
+        val row = "ROW(${placeholders(columns.size + 1)})"
+        jdbc.update(
+            "UPDATE (VALUES ${List(rows.size) { row }.joinToString(",")}) AS v (id, ${columns.joinToString()}) " +
+                "STRAIGHT_JOIN workflows w ON w.id = v.id$condition SET $set",
+            *rows.flatMap(values).toTypedArray(),
+        )
+    }
+
+    private fun WorkflowState.stateValues(): List<Any?> =
+        listOf(id.toBytes(), status.name, phase?.name, step, attempt, roundStart, cancelRequested, dueAt, failure)
 
     /** An attempt that was timed out may still report success later; the last word wins. */
     fun insertAttempts(attempts: List<Pair<UUID, AttemptRecord>>, now: Long) = batch(
@@ -176,22 +237,13 @@ class WorkflowStore(private val jdbc: JdbcTemplate) {
         if (items.isNotEmpty()) jdbc.batchUpdate(sql, items, items.size) { ps, item -> ps.bind(item) }
     }
 
-    private fun PreparedStatement.setState(s: WorkflowState, now: Long) {
-        setString(1, s.status.name)
-        setString(2, s.phase?.name)
-        setInt(3, s.step)
-        setInt(4, s.attempt)
-        setInt(5, s.roundStart)
-        setBoolean(6, s.cancelRequested)
-        setNullableLong(7, s.dueAt)
-        setString(8, s.failure)
-        setLong(9, now)
-    }
-
     private fun PreparedStatement.setNullableLong(index: Int, value: Long?) =
         if (value == null) setNull(index, Types.BIGINT) else setLong(index, value)
 
     private companion object {
+        const val MAX_STATEMENT_CHARS = 8_000_000
+        val STATE_COLUMNS = listOf("status", "phase", "step", "attempt", "round_start", "cancel_requested", "due_at", "failure")
+
         const val COLUMNS = "id, name, version, business_key, input_hash, status, phase, step, attempt, round_start, " +
             "cancel_requested, due_at, context, failure, created_at, updated_at"
 

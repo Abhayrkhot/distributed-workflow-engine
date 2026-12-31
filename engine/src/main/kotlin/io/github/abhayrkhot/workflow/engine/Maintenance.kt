@@ -28,7 +28,7 @@ class Maintenance(
     /** Resends, retries, timers and timeouts. */
     @Scheduled(fixedDelayString = "\${workflow.sweep-interval}")
     fun sweep() = guarded("sweep") {
-        while (engine.sweep(properties.sweepBatchSize) == properties.sweepBatchSize) Unit
+        while (engine.sweep(properties.sweepBatchSize) >= properties.sweepBatchSize / 2) Unit
     }
 
     @Scheduled(fixedDelay = 1_000)

@@ -4,6 +4,10 @@ spring:
   threads:
     virtual:
       enabled: true
+  flyway:
+    # Wait for a database that is still starting instead of exiting.
+    connect-retries: 60
+    connect-retries-interval: 2s
   datasource:
     # rewriteBatchedStatements turns a batch into one round trip; throughput depends on it.
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:workflow}?rewriteBatchedStatements=true&cachePrepStmts=true&connectionTimeZone=UTC&characterEncoding=UTF-8&connectTimeout=3000&socketTimeout=30000&${DB_PARAMS:allowPublicKeyRetrieval=true}

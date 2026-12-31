@@ -13,7 +13,6 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
-import org.springframework.dao.DuplicateKeyException
 import org.springframework.dao.PessimisticLockingFailureException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
@@ -31,6 +30,7 @@ class WorkflowEngine(
     private val definitions: Definitions,
     private val machine: StateMachine,
     private val dispatcher: Dispatcher,
+    private val starts: StartBatcher,
     private val tx: TransactionTemplate,
     private val meters: MeterRegistry,
     private val properties: EngineProperties,
@@ -48,10 +48,8 @@ class WorkflowEngine(
         val context = transition.state.context.toString()
         if (context.length > properties.maxContextBytes) throw ApiException.invalid("input is larger than ${properties.maxContextBytes} bytes")
         val hash = MessageDigest.getInstance("SHA-256").digest(input.toString().toByteArray())
-        try {
-            store.insert(transition.state, name, definition.version, businessKey, hash, now)
-        } catch (e: DuplicateKeyException) {
-            val existing = store.findByBusinessKey(name, businessKey) ?: throw e
+        if (!starts.insert(NewWorkflow(transition.state, name, definition.version, businessKey, hash, now))) {
+            val existing = checkNotNull(store.findByBusinessKey(name, businessKey)) { "$name '$businessKey' was deleted while it was started again" }
             if (!existing.inputHash.contentEquals(hash)) {
                 throw ApiException.conflict("businessKey '$businessKey' was already used with a different input")
             }
@@ -72,11 +70,10 @@ class WorkflowEngine(
         return commit(byWorkflow) { store.lock(byWorkflow.keys) }
     }
 
-    /** Handles workflows whose due time has passed. Returns how many were found. */
+    /** Handles workflows whose due time has passed. Returns how many were changed. */
     fun sweep(limit: Int): Int {
-        var found = 0
-        commit(null) { store.lockDue(System.currentTimeMillis(), limit).also { found = it.size } }
-        return found
+        val due = store.findDue(System.currentTimeMillis(), limit)
+        return if (due.isEmpty()) 0 else commit(null) { store.lockDue(due, System.currentTimeMillis()) }
     }
 
     private class Change(val workflow: StoredWorkflow, val state: WorkflowState, val dispatch: Dispatch?)

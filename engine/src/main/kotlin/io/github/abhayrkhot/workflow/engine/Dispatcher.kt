@@ -16,6 +16,7 @@ import kotlin.concurrent.thread
 import org.slf4j.LoggerFactory
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionTemplate
 
 class Dispatch(val definition: WorkflowDefinition, val state: WorkflowState)
 
@@ -30,6 +31,7 @@ class Dispatcher(
     private val kafka: KafkaTemplate<String, ByteArray>,
     private val store: WorkflowStore,
     private val machine: StateMachine,
+    private val tx: TransactionTemplate,
     meters: MeterRegistry,
 ) {
     private data class Key(val id: UUID, val status: Status, val step: Int, val attempt: Int)
@@ -75,9 +77,11 @@ class Dispatcher(
         while (!stopping || stored.isNotEmpty()) {
             batch.clear()
             batch += stored.poll(100, TimeUnit.MILLISECONDS) ?: continue
+            // A task that finishes within this pause needs no write at all, because its result says it was sent.
+            if (!stopping && stored.size < CONFIRM_BATCH) Thread.sleep(CONFIRM_LINGER_MS)
             stored.drainTo(batch, CONFIRM_BATCH - 1)
             try {
-                store.confirmDispatched(batch)
+                tx.executeWithoutResult { store.confirmDispatched(batch) }
                 sent.increment(batch.size.toDouble())
             } catch (e: Exception) {
                 log.warn("could not confirm {} dispatched tasks, they will be sent again: {}", batch.size, e.toString())
@@ -96,6 +100,7 @@ class Dispatcher(
     private fun WorkflowState.key() = Key(id, status, step, attempt)
 
     private companion object {
-        const val CONFIRM_BATCH = 500
+        const val CONFIRM_BATCH = 1_000
+        const val CONFIRM_LINGER_MS = 100L
     }
 }

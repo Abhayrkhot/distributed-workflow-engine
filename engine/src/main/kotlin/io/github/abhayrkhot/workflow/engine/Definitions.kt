@@ -5,10 +5,14 @@ import io.github.abhayrkhot.workflow.core.Topics
 import io.github.abhayrkhot.workflow.core.WorkflowDefinition
 import java.util.concurrent.ConcurrentHashMap
 import org.apache.kafka.clients.admin.NewTopic
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.event.EventListener
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.kafka.KafkaException
 import org.springframework.kafka.config.TopicBuilder
 import org.springframework.kafka.core.KafkaAdmin
 import org.springframework.stereotype.Component
@@ -27,9 +31,7 @@ class Definitions(private val jdbc: JdbcTemplate, private val admin: KafkaAdmin,
             throw ApiException.invalid(e.message ?: "invalid definition")
         }
         // Topics first: once the definition is visible, its tasks need somewhere to go.
-        admin.createOrModifyTopics(
-            *definition.queues.flatMap { listOf(properties.topic(Topics.tasks(it)), properties.topic(Topics.tasksDlq(it))) }.toTypedArray(),
-        )
+        createTopics(definition.queues)
         try {
             jdbc.update(
                 "INSERT INTO workflow_definitions (name, version, spec, created_at) VALUES (?, ?, ?, ?)",
@@ -40,6 +42,25 @@ class Definitions(private val jdbc: JdbcTemplate, private val admin: KafkaAdmin,
                 throw ApiException.conflict("${definition.name} version ${definition.version} is already registered with different steps")
             }
         }
+    }
+
+    /** Brings the topics back if Kafka was replaced or lost its data. Open workflows then send their tasks again. */
+    @EventListener(ApplicationReadyEvent::class)
+    fun restoreTopics() {
+        val queues = jdbc.queryForList("SELECT spec FROM workflow_definitions", String::class.java)
+            .flatMap { Json.mapper.readValue(it, WorkflowDefinition::class.java).queues }.toSet()
+        try {
+            createTopics(queues)
+        } catch (e: KafkaException) {
+            LoggerFactory.getLogger(Definitions::class.java).warn("could not check the task topics: {}", e.toString())
+        }
+    }
+
+    private fun createTopics(queues: Set<String>) {
+        if (queues.isEmpty()) return
+        admin.createOrModifyTopics(
+            *queues.flatMap { listOf(properties.topic(Topics.tasks(it)), properties.topic(Topics.tasksDlq(it))) }.toTypedArray(),
+        )
     }
 
     fun find(name: String, version: Int): WorkflowDefinition? = cache[name to version]

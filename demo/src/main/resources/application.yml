@@ -1,6 +1,10 @@
 spring:
   application:
     name: order-services
+  flyway:
+    # Wait for a database that is still starting instead of exiting.
+    connect-retries: 60
+    connect-retries-interval: 2s
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:demo}?connectionTimeZone=UTC&connectTimeout=3000&socketTimeout=30000&${DB_PARAMS:allowPublicKeyRetrieval=true}
     username: ${DB_USER:workflow}

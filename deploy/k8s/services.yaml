@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: inventory}
+  template:
+    metadata:
+      labels: {app: inventory}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      automountServiceAccountToken: false
+      # Longer than the worker's own 20 s grace period, so running tasks can finish.
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: inventory
+          image: workflow-demo
+          envFrom:
+            - configMapRef: {name: workflow-config}
+          env:
+            - {name: SERVICES, value: inventory}
+            - {name: FAILURE_RATE, value: "0.05"}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: DB_PASSWORD}}
+            - name: WORKFLOW_API_KEY
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: WORKFLOW_API_KEY}}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 2, failureThreshold: 90}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 10}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 768Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: payment}
+  template:
+    metadata:
+      labels: {app: payment}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      automountServiceAccountToken: false
+      # Longer than the worker's own 20 s grace period, so running tasks can finish.
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: payment
+          image: workflow-demo
+          envFrom:
+            - configMapRef: {name: workflow-config}
+          env:
+            - {name: SERVICES, value: payment}
+            - {name: FAILURE_RATE, value: "0.05"}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: DB_PASSWORD}}
+            - name: WORKFLOW_API_KEY
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: WORKFLOW_API_KEY}}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 2, failureThreshold: 90}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 10}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 768Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shipping
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: shipping}
+  template:
+    metadata:
+      labels: {app: shipping}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      automountServiceAccountToken: false
+      # Longer than the worker's own 20 s grace period, so running tasks can finish.
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: shipping
+          image: workflow-demo
+          envFrom:
+            - configMapRef: {name: workflow-config}
+          env:
+            - {name: SERVICES, value: shipping}
+            - {name: FAILURE_RATE, value: "0.05"}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: DB_PASSWORD}}
+            - name: WORKFLOW_API_KEY
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: WORKFLOW_API_KEY}}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 2, failureThreshold: 90}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 10}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 768Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]

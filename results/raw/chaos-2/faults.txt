@@ -1,0 +1,12 @@
+t+6s SIGKILL payment
+t+9s started payment
+t+10s SIGKILL engine
+t+13s started engine
+t+14s SIGKILL inventory
+t+16s started inventory
+t+17s SIGKILL mysql
+t+21s started mysql
+t+26s SIGKILL kafka
+t+30s started kafka
+t+34s SIGKILL shipping
+t+36s started shipping

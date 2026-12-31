@@ -15,7 +15,8 @@ FROM eclipse-temurin:21-jre-alpine AS runtime
 RUN addgroup -S -g 10001 app && adduser -S -u 10001 app -G app
 WORKDIR /app
 USER 10001
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "org.springframework.boot.loader.launch.JarLauncher"]
+# A restarted dependency can have a new address. The JVM would keep using the old one for 30 s.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-Dsun.net.inetaddr.ttl=3", "org.springframework.boot.loader.launch.JarLauncher"]
 
 FROM runtime AS engine
 COPY --from=build /out/engine/dependencies/ /out/engine/spring-boot-loader/ /out/engine/snapshot-dependencies/ /out/engine/application/ ./
@@ -27,4 +28,4 @@ EXPOSE 8080
 
 FROM runtime AS bench
 COPY --from=build /src/bench/target/workflow-bench.jar ./
-ENTRYPOINT ["java", "-jar", "workflow-bench.jar"]
+ENTRYPOINT ["java", "-Dsun.net.inetaddr.ttl=1", "-jar", "workflow-bench.jar"]

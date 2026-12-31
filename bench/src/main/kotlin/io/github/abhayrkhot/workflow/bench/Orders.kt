@@ -38,8 +38,12 @@ fun verifyOrders(options: Options): Boolean = database("workflow").use { db ->
     while (number("SELECT count(*) FROM workflows WHERE name = 'order' AND due_at IS NOT NULL") > 0 && System.nanoTime() < deadline) Thread.sleep(500)
 
     val mine = "FROM workflows w WHERE w.name = 'order' AND w.business_key LIKE '$prefix%'"
-    val applied = "(SELECT count(*) FROM demo.operations o WHERE o.state = 'APPLIED' AND o.operation_id IN (" +
-        listOf("reserve-stock", "charge-customer", "create-shipment").joinToString { "concat(bin_to_uuid(w.id), ':$it')" } + "))"
+    // An operation id starts with the 36 characters of its workflow id.
+    fun wrong(status: String, effects: Int) = number(
+        """SELECT count(*) FROM (SELECT bin_to_uuid(w.id) AS id $mine AND status = '$status') s LEFT JOIN
+           (SELECT left(operation_id, 36) AS id, count(*) AS n FROM demo.operations WHERE state = 'APPLIED' GROUP BY 1) o ON o.id = s.id
+           WHERE coalesce(o.n, 0) <> $effects""",
+    )
     val result = linkedMapOf(
         "expected" to expected.toLong(),
         "workflows" to number("SELECT count(*) $mine"),
@@ -49,8 +53,8 @@ fun verifyOrders(options: Options): Boolean = database("workflow").use { db ->
         "stillOpen" to number("SELECT count(*) $mine AND due_at IS NOT NULL"),
         "attempts" to number("SELECT count(*) FROM workflow_attempts a WHERE a.workflow_id IN (SELECT w.id $mine)"),
         "attemptsNotSucceeded" to number("SELECT count(*) FROM workflow_attempts a WHERE a.outcome <> 'SUCCEEDED' AND a.workflow_id IN (SELECT w.id $mine)"),
-        "completedWithMissingEffects" to number("SELECT count(*) $mine AND status = 'COMPLETED' AND $applied <> 3"),
-        "compensatedWithLeftoverEffects" to number("SELECT count(*) $mine AND status = 'COMPENSATED' AND $applied <> 0"),
+        "completedWithMissingEffects" to wrong("COMPLETED", 3),
+        "compensatedWithLeftoverEffects" to wrong("COMPENSATED", 0),
         "skusWithWrongStock" to number(
             """SELECT count(*) FROM demo.stock s WHERE s.initial - s.available <>
                (SELECT coalesce(sum(quantity), 0) FROM demo.operations o WHERE o.service = 'inventory' AND o.state = 'APPLIED' AND o.subject = s.sku)""",

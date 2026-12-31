@@ -1,0 +1,60 @@
+# One instance with a persistent volume. In production point DB_HOST at a managed, replicated MySQL instead.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+spec:
+  clusterIP: None
+  selector: {app: mysql}
+  ports: [{name: mysql, port: 3306}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels: {app: mysql}
+  template:
+    metadata:
+      labels: {app: mysql}
+    spec:
+      securityContext: {fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: mysql
+          image: mysql:8.4.13
+          args:
+            - --innodb-flush-log-at-trx-commit=1
+            - --sync-binlog=1
+            - --innodb-buffer-pool-size=1G
+            - --innodb-redo-log-capacity=2G
+            - --binlog-expire-logs-seconds=86400
+            - --max-connections=300
+          env:
+            - {name: MYSQL_DATABASE, value: workflow}
+            - {name: MYSQL_USER, value: workflow}
+            - name: MYSQL_PASSWORD
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: DB_PASSWORD}}
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: MYSQL_ROOT_PASSWORD}}
+          ports: [{name: mysql, containerPort: 3306}]
+          # The port only opens once the first-start setup is finished.
+          startupProbe: {tcpSocket: {port: mysql}, periodSeconds: 3, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {port: mysql}, periodSeconds: 3}
+          livenessProbe: {tcpSocket: {port: mysql}, periodSeconds: 10, failureThreshold: 6}
+          resources:
+            requests: {cpu: 500m, memory: 1536Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - name: init
+          configMap: {name: mysql-init}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 10Gi}}

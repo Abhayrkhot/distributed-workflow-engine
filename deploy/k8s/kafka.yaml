@@ -1,0 +1,80 @@
+# Three brokers that are also controllers. Every topic has three copies and needs two to accept a write.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+spec:
+  clusterIP: None
+  # Brokers have to find each other before any of them is ready.
+  publishNotReadyAddresses: true
+  selector: {app: kafka}
+  ports: [{name: client, port: 9092}, {name: controller, port: 9093}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: kafka}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  serviceName: kafka
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: kafka}
+  template:
+    metadata:
+      labels: {app: kafka}
+    spec:
+      securityContext: {fsGroup: 1000, runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: kafka
+          image: apache/kafka:4.2.2
+          command: [sh, -c]
+          args:
+            - |
+              export KAFKA_NODE_ID=$((${HOSTNAME##*-} + 1))
+              export KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://$HOSTNAME.kafka:9092
+              exec /etc/kafka/docker/run
+          env:
+            - {name: CLUSTER_ID, value: d29ya2Zsb3ctZW5naW5lMQ}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@kafka-0.kafka:9093,2@kafka-1.kafka:9093,3@kafka-2.kafka:9093"}
+            - {name: KAFKA_LOG_DIRS, value: /data/kafka}
+            - {name: KAFKA_DEFAULT_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_MIN_INSYNC_REPLICAS, value: "2"}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "2"}
+            - {name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false"}
+            # How fast a dead worker or engine is noticed. The default session timeout is 45 s.
+            - {name: KAFKA_GROUP_CONSUMER_MIN_SESSION_TIMEOUT_MS, value: "1000"}
+            - {name: KAFKA_GROUP_CONSUMER_SESSION_TIMEOUT_MS, value: "1000"}
+            - {name: KAFKA_GROUP_CONSUMER_MIN_HEARTBEAT_INTERVAL_MS, value: "100"}
+            - {name: KAFKA_GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS, value: "250"}
+            - {name: KAFKA_HEAP_OPTS, value: "-Xms512m -Xmx512m"}
+          ports: [{name: client, containerPort: 9092}, {name: controller, containerPort: 9093}]
+          startupProbe: {tcpSocket: {port: client}, periodSeconds: 3, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {port: client}, periodSeconds: 3}
+          livenessProbe: {tcpSocket: {port: client}, periodSeconds: 10, failureThreshold: 6}
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {memory: 1Gi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 10Gi}}

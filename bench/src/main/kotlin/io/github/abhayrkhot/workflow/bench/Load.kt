@@ -62,7 +62,8 @@ fun runLoad(options: Options): Boolean {
 class Engine(url: String) {
     private val key = env("WORKFLOW_API_KEY", "")
     private val base = URI.create(url)
-    private val targets = InetAddress.getAllByName(base.host).map { "http://${it.hostAddress}:${base.port}" }
+    /** Looked up for every request, because a restarted engine can come back with another address. */
+    private fun target(n: Int) = InetAddress.getAllByName(base.host).let { "http://${it[n % it.size].hostAddress}:${base.port}" }
     private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build()
 
     fun register(definition: WorkflowDefinition) {
@@ -115,7 +116,7 @@ class Engine(url: String) {
     }
 
     private fun post(n: Int, path: String, json: String): Pair<Int, String> {
-        val request = HttpRequest.newBuilder(URI.create(targets[n % targets.size] + path)).timeout(Duration.ofSeconds(10))
+        val request = HttpRequest.newBuilder(URI.create(target(n) + path)).timeout(Duration.ofSeconds(10))
             .header("Content-Type", "application/json").header("X-Api-Key", key).POST(HttpRequest.BodyPublishers.ofString(json)).build()
         return http.send(request, HttpResponse.BodyHandlers.ofString()).let { it.statusCode() to it.body() }
     }

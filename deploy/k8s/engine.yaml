@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: engine
+spec:
+  selector: {app: engine}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: engine
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: engine}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: engine
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: engine}
+  template:
+    metadata:
+      labels: {app: engine}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: engine}}}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: engine
+          image: workflow-engine
+          envFrom:
+            - configMapRef: {name: workflow-config}
+          env:
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: DB_PASSWORD}}
+            - name: WORKFLOW_API_KEY
+              valueFrom: {secretKeyRef: {name: workflow-secrets, key: WORKFLOW_API_KEY}}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 2, failureThreshold: 90}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 10}
+          # Gives the endpoint removal time to spread before the server stops accepting requests.
+          lifecycle: {preStop: {exec: {command: [sleep, "3"]}}}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 1536Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]

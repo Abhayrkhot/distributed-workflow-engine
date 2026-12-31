@@ -12,10 +12,14 @@ import jakarta.servlet.http.HttpServletResponse
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
+import org.springframework.dao.DataAccessResourceFailureException
+import org.springframework.dao.RecoverableDataAccessException
+import org.springframework.dao.TransientDataAccessException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Component
+import org.springframework.transaction.TransactionException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -121,6 +125,7 @@ class ApiException private constructor(val status: HttpStatus, message: String) 
         fun invalid(message: String) = ApiException(HttpStatus.BAD_REQUEST, message)
         fun notFound(what: String) = ApiException(HttpStatus.NOT_FOUND, "$what does not exist")
         fun conflict(message: String) = ApiException(HttpStatus.CONFLICT, message)
+        fun unavailable(message: String) = ApiException(HttpStatus.SERVICE_UNAVAILABLE, message)
     }
 }
 
@@ -129,6 +134,13 @@ class ApiException private constructor(val status: HttpStatus, message: String) 
 class ApiErrors : ResponseEntityExceptionHandler() {
     @ExceptionHandler
     fun handle(e: ApiException): ProblemDetail = ProblemDetail.forStatusAndDetail(e.status, e.message!!)
+
+    /** The database is down or overloaded. Every call is safe to repeat. */
+    @ExceptionHandler(TransientDataAccessException::class, DataAccessResourceFailureException::class, RecoverableDataAccessException::class, TransactionException::class)
+    fun unavailable(e: Exception): ProblemDetail {
+        logger.warn("database unavailable: $e")
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "the database is unavailable, try again")
+    }
 }
 
 /** Guards the API when a key is configured. Health and metrics stay open for the platform. */
