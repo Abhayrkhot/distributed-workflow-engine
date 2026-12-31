@@ -18,11 +18,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import org.apache.kafka.clients.admin.AdminClient
+import org.apache.kafka.common.errors.GroupIdNotFoundException
 import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry
+import org.springframework.kafka.core.ConsumerFactory
 import org.springframework.kafka.core.KafkaTemplate
+import org.springframework.kafka.listener.CommonErrorHandler
 import tools.jackson.databind.node.JsonNodeFactory
 
 /** What the engine does when something is lost, repeated or broken on the way. */
@@ -128,6 +132,23 @@ class RecoveryIT : IntegrationTest() {
         worker(marker, "work" to TaskHandler { null })
         awaitStatus(id, Status.COMPLETED, Duration.ofSeconds(45))
     }
+
+    @Test
+    fun `result consumers that the client gave up on are replaced`() {
+        val container = listeners.getListenerContainer(ResultListener.ID)!!
+        consumerFactory.createConsumer("$marker-unused", null).use {
+            errorHandler.handleOtherException(GroupIdNotFoundException("group is gone"), it, container, true)
+        }
+        assertThat(container.isInExpectedState).isFalse()
+        await().atMost(Duration.ofSeconds(20)).until { container.isRunning && container.isInExpectedState }
+        val definition = single().also(definitions::register)
+        worker(marker, "work" to TaskHandler { null })
+        awaitStatus(start(definition), Status.COMPLETED)
+    }
+
+    @Autowired lateinit var listeners: KafkaListenerEndpointRegistry
+    @Autowired lateinit var errorHandler: CommonErrorHandler
+    @Autowired lateinit var consumerFactory: ConsumerFactory<*, *>
 
     @Test
     fun `retention deletes finished workflows and keeps the others`() {

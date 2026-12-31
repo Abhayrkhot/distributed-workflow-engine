@@ -1,9 +1,11 @@
 spring:
   application:
     name: workflow-engine
+  # Virtual threads stay off on purpose. On Java 21 they pin their carrier inside synchronized code, and an engine
+  # that started into heavy traffic lost all 256 carriers that way and hung for good.
   threads:
     virtual:
-      enabled: true
+      enabled: false
   flyway:
     # Wait for a database that is still starting instead of exiting.
     connect-retries: 60
@@ -52,6 +54,10 @@ spring:
 server:
   port: ${PORT:8080}
   shutdown: graceful
+  tomcat:
+    threads:
+      max: 200
+      min-spare: 20
   max-http-request-header-size: 16KB
 
 management:

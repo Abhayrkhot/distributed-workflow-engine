@@ -6,7 +6,10 @@ import io.github.abhayrkhot.workflow.core.ResultMessage
 import io.github.abhayrkhot.workflow.core.Topics
 import io.micrometer.core.instrument.MeterRegistry
 import java.util.concurrent.TimeUnit
+import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.apache.kafka.common.KafkaException
+import org.apache.kafka.common.errors.RetriableException
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -16,8 +19,10 @@ import org.springframework.kafka.annotation.KafkaListener
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.kafka.listener.CommonErrorHandler
 import org.springframework.kafka.listener.DefaultErrorHandler
+import org.springframework.kafka.listener.MessageListenerContainer
 import org.springframework.stereotype.Component
 import org.springframework.transaction.TransactionException
+import org.springframework.util.backoff.BackOff
 import org.springframework.util.backoff.ExponentialBackOff
 
 /** Applies worker results in batches. Offsets are committed after the database, so a crash repeats a batch. */
@@ -29,7 +34,7 @@ class ResultListener(
 ) {
     private val log = LoggerFactory.getLogger(ResultListener::class.java)
 
-    @KafkaListener(id = "results", idIsGroup = false, topics = [Topics.RESULTS])
+    @KafkaListener(id = ID, idIsGroup = false, topics = [Topics.RESULTS])
     fun onResults(records: List<ConsumerRecord<String, ByteArray>>) {
         val readable = records.mapNotNull { r -> parse(r)?.let { r to it } }
         if (readable.isEmpty()) return
@@ -69,6 +74,10 @@ class ResultListener(
      */
     private fun isPermanent(e: Exception) =
         e is DataIntegrityViolationException || (e !is DataAccessException && e !is TransactionException)
+
+    companion object {
+        const val ID = "results"
+    }
 }
 
 @Configuration
@@ -76,5 +85,24 @@ class ListenerErrorHandling {
     /** While the database is down there is nothing better to do than wait, so retries have no limit. */
     @Bean
     fun errorHandler(): CommonErrorHandler =
-        DefaultErrorHandler(ExponentialBackOff(200, 2.0).apply { maxInterval = 5_000 })
+        ConsumerRestartingErrorHandler(ExponentialBackOff(200, 2.0).apply { maxInterval = 5_000 })
+}
+
+/**
+ * Spring logs an error from the consumer itself and keeps polling. After some of them, such as a group the broker
+ * has forgotten, the client has given up for good and every later poll silently returns nothing. This handler
+ * stops the consumers instead, and [Maintenance.reviveListener] starts new ones.
+ */
+class ConsumerRestartingErrorHandler(backOff: BackOff) : DefaultErrorHandler(backOff) {
+    private val log = LoggerFactory.getLogger(ConsumerRestartingErrorHandler::class.java)
+
+    override fun handleOtherException(
+        thrownException: Exception,
+        consumer: Consumer<*, *>,
+        container: MessageListenerContainer,
+        batchListener: Boolean,
+    ) {
+        log.error("result consumer failed", thrownException)
+        if (thrownException is KafkaException && thrownException !is RetriableException) container.stopAbnormally {}
+    }
 }

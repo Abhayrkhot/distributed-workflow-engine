@@ -1,0 +1,15 @@
+{
+  "expected" : 9000,
+  "workflows" : 9000,
+  "completed" : 8192,
+  "compensated" : 808,
+  "failed" : 0,
+  "stillOpen" : 0,
+  "attempts" : 31254,
+  "attemptsNotSucceeded" : 3716,
+  "completedWithMissingEffects" : 0,
+  "compensatedWithLeftoverEffects" : 0,
+  "skusWithWrongStock" : 0,
+  "customersWithWrongBalance" : 0,
+  "ok" : true
+}

@@ -27,6 +27,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -101,7 +102,8 @@ class Worker(
 
     @Volatile private var stopping = false
     @Volatile private var alive = false
-    private val consumer = KafkaConsumer(consumerProperties(), StringDeserializer(), ByteArrayDeserializer())
+    /** Only touched by the poll thread, because KafkaConsumer is not thread safe. */
+    private var consumer = newConsumer()
     private val producer = KafkaProducer(producerProperties(), StringSerializer(), ByteArraySerializer())
     private val poller = thread(start = false, name = "worker-${config.queue}") { pollLoop() }
 
@@ -126,25 +128,52 @@ class Worker(
         producer.close(Duration.ofSeconds(5))
     }
 
+    /**
+     * Starts over with a new consumer when the client gives the old one up, which it does for example when the
+     * broker has forgotten the group after losing its data. Unfinished tasks are then delivered again.
+     */
     private fun pollLoop() {
-        try {
-            consumer.subscribe(listOf(Topics.tasks(config.queue)), Rebalance())
-            var lastCommit = 0L
-            while (!stopping) {
-                if (running.get() >= config.maxConcurrentTasks) consumer.pause(consumer.assignment())
-                else consumer.resume(consumer.paused())
-                for (record in consumer.poll(POLL)) launchTask(record)
-                val now = System.nanoTime()
-                if (now - lastCommit > COMMIT_INTERVAL_NANOS) {
-                    lastCommit = now
-                    commitProgress(trackers, sync = false)
-                }
+        var pause = 500L
+        while (!stopping) {
+            val started = System.nanoTime()
+            try {
+                consume()
+            } catch (e: Exception) {
+                log.error("consumer of worker {} failed, starting a new one", config.workerId, e)
+                meters.counter("workflow.worker.consumer.failures", "queue", config.queue).increment()
+                closeConsumer()
+                trackers.clear()
+                pause = if (System.nanoTime() - started > STABLE_NANOS) 500 else minOf(pause * 2, 10_000)
+                Thread.sleep(pause)
+                consumer = newConsumer()
             }
+        }
+        drain()
+        alive = false
+    }
+
+    private fun consume() {
+        consumer.subscribe(listOf(Topics.tasks(config.queue)), Rebalance())
+        var lastCommit = 0L
+        while (!stopping) {
+            if (running.get() >= config.maxConcurrentTasks) consumer.pause(consumer.assignment())
+            else consumer.resume(consumer.paused())
+            for (record in consumer.poll(POLL)) launchTask(record)
+            val now = System.nanoTime()
+            if (now - lastCommit > COMMIT_INTERVAL_NANOS) {
+                lastCommit = now
+                commitProgress(trackers, sync = false)
+            }
+        }
+    }
+
+    private fun newConsumer() = KafkaConsumer(consumerProperties(), StringDeserializer(), ByteArrayDeserializer())
+
+    private fun closeConsumer() {
+        try {
+            consumer.close(CloseOptions.timeout(Duration.ofSeconds(5)))
         } catch (e: Exception) {
-            log.error("worker {} stopped", config.workerId, e)
-        } finally {
-            alive = false
-            drain()
+            log.debug("closing the consumer failed", e)
         }
     }
 
@@ -161,7 +190,7 @@ class Worker(
         } catch (e: Exception) {
             log.warn("could not commit on shutdown; finished tasks may be repeated", e)
         } finally {
-            consumer.close()
+            closeConsumer()
         }
     }
 
@@ -292,5 +321,6 @@ class Worker(
     private companion object {
         val POLL: Duration = Duration.ofMillis(20)
         const val COMMIT_INTERVAL_NANOS = 100_000_000L
+        const val STABLE_NANOS = 60_000_000_000L
     }
 }

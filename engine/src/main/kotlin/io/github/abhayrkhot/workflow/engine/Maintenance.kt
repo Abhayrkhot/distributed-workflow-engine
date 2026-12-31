@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.slf4j.LoggerFactory
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -20,6 +21,7 @@ class Maintenance(
     private val kafka: KafkaTemplate<String, ByteArray>,
     private val tx: TransactionTemplate,
     private val properties: EngineProperties,
+    private val listeners: KafkaListenerEndpointRegistry,
     meters: MeterRegistry,
 ) {
     private val log = LoggerFactory.getLogger(Maintenance::class.java)
@@ -54,6 +56,20 @@ class Maintenance(
                 store.lockExpired(cutoff, DELETE_BATCH).also { if (it.isNotEmpty()) store.delete(it) }.size
             }
         } while (deleted == DELETE_BATCH)
+    }
+
+    /**
+     * The Kafka client gives a consumer up for good on some errors, such as a group the broker has forgotten
+     * after losing its data. Without new consumers this engine would run on without reading any result.
+     */
+    @Scheduled(fixedDelay = 1_000)
+    fun reviveListener() = guarded("listener check") {
+        val container = listeners.getListenerContainer(ResultListener.ID) ?: return@guarded
+        if (!container.isInExpectedState) {
+            log.error("the result consumers stopped unexpectedly, starting them again")
+            container.stop()
+            container.start()
+        }
     }
 
     @Scheduled(fixedDelay = 5_000)

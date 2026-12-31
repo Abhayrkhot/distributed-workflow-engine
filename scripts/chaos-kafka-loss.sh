@@ -3,7 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=${RUN:-kafka-loss-$(date +%H%M%S)} RATE=${RATE:-200} COUNT=${COUNT:-4000}
-OUT=results/raw/$RUN; mkdir -p "$OUT"
+OUT=results/raw/$RUN
+# Order keys come from the run name, so a repeated name would find the old orders instead of placing new ones.
+[ ! -e "$OUT/load.json" ] || { echo "run $RUN exists, choose another name" >&2; exit 1; }
+mkdir -p "$OUT"
 export FAILURE_RATE=${FAILURE_RATE:-0.1}
 bench() { docker compose run --rm -T bench "$@"; }
 docker compose --profile demo up -d --wait >/dev/null 2>&1
